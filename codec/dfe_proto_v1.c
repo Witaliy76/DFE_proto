@@ -959,3 +959,771 @@ int dfe_id_is_service(const char *id, size_t len)
     }
     return 0;
 }
+
+/* ----------------------------------------------------- ACK, bypass, volume */
+
+static int16_t get_i16(const uint8_t *p)
+{
+    uint16_t u = get_u16(p);
+    return (int16_t)(u < 0x8000u ? (int)u : (int)u - 0x10000);
+}
+
+size_t dfe_ack_build(const dfe_ack *in, uint8_t *out, size_t cap)
+{
+    size_t pos = 2;
+
+    if (in == NULL || out == NULL || cap < pos) {
+        return 0;
+    }
+    out[0] = in->seq;
+    out[1] = in->result;
+    if (in->has_actual_rate &&
+        !dfe_proto_tlv_put(out, cap, &pos, DFE_TAG_ACK_ACTUAL_RATE, &in->actual_rate_hz, 1)) {
+        return 0;
+    }
+    return pos;
+}
+
+int dfe_ack_parse(const uint8_t *payload, size_t len, dfe_ack *out)
+{
+    dfe_proto_tlv item;
+    size_t pos = 2;
+    int rc;
+
+    if (payload == NULL || out == NULL || len < pos) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    out->seq = payload[0];
+    out->result = payload[1];
+    while ((rc = dfe_proto_tlv_next(payload, len, &pos, &item)) == 1) {
+        if (item.tag == DFE_TAG_ACK_ACTUAL_RATE) {
+            if (item.len != 1u || out->has_actual_rate) {
+                return 0;
+            }
+            out->has_actual_rate = 1;
+            out->actual_rate_hz = item.value[0];
+        }
+    }
+    return rc == 0;
+}
+
+/* Tail of a write command: nothing, or one EXPECTED_REVISION. */
+static int get_revision_tail(const uint8_t *p, size_t len, size_t pos,
+                             uint8_t *has, uint32_t *revision)
+{
+    dfe_proto_tlv item;
+    int rc;
+
+    while ((rc = dfe_proto_tlv_next(p, len, &pos, &item)) == 1) {
+        if (item.tag != DFE_TAG_EXPECTED_REVISION || item.len != 4u || *has) {
+            return 0;
+        }
+        *has = 1;
+        *revision = get_u32(item.value);
+    }
+    return rc == 0;
+}
+
+static int put_revision_tail(uint8_t *out, size_t cap, size_t *pos, uint8_t has, uint32_t revision)
+{
+    uint8_t raw[4];
+
+    if (!has) {
+        return 1;
+    }
+    put_u32(raw, revision);
+    return dfe_proto_tlv_put(out, cap, pos, DFE_TAG_EXPECTED_REVISION, raw, 4);
+}
+
+int dfe_bypass_cmd_build(const dfe_bypass_cmd *in, uint8_t *out, size_t cap, size_t *len)
+{
+    size_t pos = 0;
+
+    if (in == NULL || len == NULL) {
+        return 0;
+    }
+    if (in->is_write) {
+        if (out == NULL || cap < 1u || in->on > 1u) {
+            return 0;
+        }
+        out[0] = in->on;
+        pos = 1;
+        if (!put_revision_tail(out, cap, &pos, in->has_expected_revision, in->expected_revision)) {
+            return 0;
+        }
+    }
+    *len = pos;
+    return 1;
+}
+
+int dfe_bypass_cmd_parse(const uint8_t *payload, size_t len, dfe_bypass_cmd *out)
+{
+    if (out == NULL || (payload == NULL && len != 0u)) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    if (len == 0u) {
+        return 1;
+    }
+    out->is_write = 1;
+    out->on = payload[0];
+    return out->on <= 1u && get_revision_tail(payload, len, 1, &out->has_expected_revision,
+                                              &out->expected_revision);
+}
+
+int dfe_volume_cmd_build(const dfe_volume_cmd *in, uint8_t *out, size_t cap, size_t *len)
+{
+    size_t pos = 0;
+
+    if (in == NULL || len == NULL) {
+        return 0;
+    }
+    if (in->is_write) {
+        if (out == NULL || cap < 4u || in->mute > 1u) {
+            return 0;
+        }
+        put_u16(out, (uint16_t)in->volume_cdb);
+        out[2] = in->mute;
+        out[3] = (uint8_t)in->balance_db;
+        pos = 4;
+        if (!put_revision_tail(out, cap, &pos, in->has_expected_revision, in->expected_revision)) {
+            return 0;
+        }
+    }
+    *len = pos;
+    return 1;
+}
+
+static int8_t to_i8(uint8_t u)
+{
+    return (int8_t)(u < 0x80u ? (int)u : (int)u - 0x100);
+}
+
+int dfe_volume_cmd_parse(const uint8_t *payload, size_t len, dfe_volume_cmd *out)
+{
+    if (out == NULL || (payload == NULL && len != 0u)) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    if (len == 0u) {
+        return 1;
+    }
+    if (len < 4u || payload[2] > 1u) {
+        return 0;
+    }
+    out->is_write = 1;
+    out->volume_cdb = get_i16(payload);
+    out->mute = payload[2];
+    out->balance_db = to_i8(payload[3]);
+    return get_revision_tail(payload, len, 4, &out->has_expected_revision, &out->expected_revision);
+}
+
+size_t dfe_bypass_state_build(const dfe_bypass_state *in, uint8_t *out, size_t cap)
+{
+    if (in == NULL || out == NULL || cap < DFE_BYPASS_STATE_SIZE) {
+        return 0;
+    }
+    out[0] = in->on;
+    out[1] = in->transitioning;
+    put_u32(out + 2, in->state_revision);
+    put_u32(out + 6, in->origin_session_id);
+    return DFE_BYPASS_STATE_SIZE;
+}
+
+int dfe_bypass_state_parse(const uint8_t *payload, size_t len, dfe_bypass_state *out)
+{
+    if (payload == NULL || out == NULL || len < DFE_BYPASS_STATE_SIZE) {
+        return 0;
+    }
+    out->on = payload[0];
+    out->transitioning = payload[1];
+    out->state_revision = get_u32(payload + 2);
+    out->origin_session_id = get_u32(payload + 6);
+    return 1;
+}
+
+size_t dfe_volume_state_build(const dfe_volume_state *in, uint8_t *out, size_t cap)
+{
+    if (in == NULL || out == NULL || cap < DFE_VOLUME_STATE_SIZE) {
+        return 0;
+    }
+    put_u16(out, (uint16_t)in->volume_cdb);
+    out[2] = in->mute;
+    out[3] = (uint8_t)in->balance_db;
+    out[4] = in->owner;
+    put_u32(out + 5, in->state_revision);
+    put_u32(out + 9, in->origin_session_id);
+    return DFE_VOLUME_STATE_SIZE;
+}
+
+int dfe_volume_state_parse(const uint8_t *payload, size_t len, dfe_volume_state *out)
+{
+    if (payload == NULL || out == NULL || len < DFE_VOLUME_STATE_SIZE) {
+        return 0;
+    }
+    out->volume_cdb = get_i16(payload);
+    out->mute = payload[2];
+    out->balance_db = to_i8(payload[3]);
+    out->owner = payload[4];
+    out->state_revision = get_u32(payload + 5);
+    out->origin_session_id = get_u32(payload + 9);
+    return 1;
+}
+
+/* ------------------------------------------------------------------ meters */
+
+size_t dfe_subscribe_build(const dfe_subscribe *in, uint8_t *out, size_t cap)
+{
+    size_t len = 3;
+
+    if (in == NULL || out == NULL) {
+        return 0;
+    }
+    if (in->streams_mask & DFE_STREAM_BLOCK_METERS) {
+        if (in->mask == NULL || in->mask_len == 0u || in->mask_len > 32u) {
+            return 0;
+        }
+        len = 8u + (size_t)in->mask_len;
+    }
+    if (cap < len) {
+        return 0;
+    }
+    put_u16(out, in->streams_mask);
+    out[2] = in->rate_hz;
+    if (len > 3u) {
+        put_u32(out + 3, in->meters_fp);
+        out[7] = in->mask_len;
+        memcpy(out + 8, in->mask, in->mask_len);
+    }
+    return len;
+}
+
+int dfe_subscribe_parse(const uint8_t *payload, size_t len, dfe_subscribe *out)
+{
+    if (payload == NULL || out == NULL || len < 3u) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    out->streams_mask = get_u16(payload);
+    out->rate_hz = payload[2];
+    if (!(out->streams_mask & DFE_STREAM_BLOCK_METERS)) {
+        return len == 3u;
+    }
+    if (len < 9u || payload[7] == 0u || payload[7] > 32u || len != 8u + (size_t)payload[7]) {
+        return 0;
+    }
+    out->meters_fp = get_u32(payload + 3);
+    out->mask_len = payload[7];
+    out->mask = payload + 8;
+    return 1;
+}
+
+size_t dfe_meter_desc_begin(const dfe_meter_desc_header *header, uint8_t *out, size_t cap)
+{
+    if (header == NULL || out == NULL || cap < DFE_METER_DESC_HEADER_SIZE) {
+        return 0;
+    }
+    put_u16(out, header->first_index);
+    put_u16(out + 2, 0);
+    put_u16(out + 4, header->meters_left);
+    put_u32(out + 6, header->meters_fp);
+    return DFE_METER_DESC_HEADER_SIZE;
+}
+
+int dfe_meter_desc_add(const dfe_meter_record *r, uint8_t *out, size_t cap, size_t *pos)
+{
+    size_t need;
+    uint8_t *o;
+
+    if (r == NULL || out == NULL || pos == NULL || r->id.ptr == NULL ||
+        r->id.len == 0u || r->id.len > DFE_ID_MAX || r->unit.len > 15u ||
+        (r->unit.len != 0u && r->unit.ptr == NULL)) {
+        return 0;
+    }
+    need = 17u + (size_t)r->id.len + (size_t)r->unit.len;
+    if (*pos > cap || cap - *pos < need) {
+        return 0;
+    }
+    o = out + *pos;
+    put_u16(o, r->index);
+    put_u16(o + 2, r->slot);
+    o[4] = r->kind;
+    o[5] = r->value_type;
+    put_f32(o + 6, r->min);
+    put_f32(o + 10, r->max);
+    o[14] = r->id.len;
+    memcpy(o + 15, r->id.ptr, r->id.len);
+    o += 15 + r->id.len;
+    o[0] = r->unit.len;
+    if (r->unit.len != 0u) {
+        memcpy(o + 1, r->unit.ptr, r->unit.len);
+    }
+    o[1 + r->unit.len] = 0; /* tlv_len */
+    put_u16(out + 2, (uint16_t)(get_u16(out + 2) + 1u));
+    *pos += need;
+    return 1;
+}
+
+void dfe_meter_desc_set_left(uint8_t *out, uint16_t meters_left)
+{
+    if (out != NULL) {
+        put_u16(out + 4, meters_left);
+    }
+}
+
+int dfe_meter_desc_next(const uint8_t *payload, size_t len, size_t *pos, dfe_meter_record *out)
+{
+    const uint8_t *o;
+    dfe_proto_tlv item;
+    size_t left;
+    size_t id_len;
+    size_t unit_len;
+    size_t tail;
+    size_t tail_pos = 0;
+    int rc;
+
+    if (payload == NULL || pos == NULL || out == NULL || *pos > len || len - *pos < 17u) {
+        return 0;
+    }
+    o = payload + *pos;
+    left = len - *pos;
+    id_len = o[14];
+    if (id_len == 0u || id_len > DFE_ID_MAX || left < 17u + id_len) {
+        return 0;
+    }
+    unit_len = o[15 + id_len];
+    if (unit_len > 15u || left < 17u + id_len + unit_len) {
+        return 0;
+    }
+    tail = o[16 + id_len + unit_len];
+    if (left - 17u - id_len - unit_len < tail) {
+        return 0;
+    }
+    while ((rc = dfe_proto_tlv_next(o + 17 + id_len + unit_len, tail, &tail_pos, &item)) == 1) {
+    }
+    if (rc != 0) {
+        return 0;
+    }
+    out->index = get_u16(o);
+    out->slot = get_u16(o + 2);
+    out->kind = o[4];
+    out->value_type = o[5];
+    out->min = get_f32(o + 6);
+    out->max = get_f32(o + 10);
+    out->id.ptr = (const char *)(o + 15);
+    out->id.len = (uint8_t)id_len;
+    out->unit.ptr = (const char *)(o + 16 + id_len);
+    out->unit.len = (uint8_t)unit_len;
+    *pos += 17u + id_len + unit_len + tail;
+    return 1;
+}
+
+int dfe_meter_desc_parse(const uint8_t *payload, size_t len, dfe_meter_desc_header *out)
+{
+    dfe_meter_record record;
+    size_t pos = DFE_METER_DESC_HEADER_SIZE;
+
+    if (payload == NULL || out == NULL || len < DFE_METER_DESC_HEADER_SIZE) {
+        return 0;
+    }
+    out->first_index = get_u16(payload);
+    out->count = get_u16(payload + 2);
+    out->meters_left = get_u16(payload + 4);
+    out->meters_fp = get_u32(payload + 6);
+    for (uint16_t i = 0; i < out->count; i++) {
+        if (!dfe_meter_desc_next(payload, len, &pos, &record)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+float dfe_bits_to_f32(uint32_t bits)
+{
+    float v;
+    memcpy(&v, &bits, sizeof(v));
+    return v;
+}
+
+uint32_t dfe_f32_to_bits(float value)
+{
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+#define KNOWN_STREAMS (DFE_STREAM_LEVELS | DFE_STREAM_EFFECTIVE | DFE_STREAM_BLOCK_METERS)
+
+static void put_pairs(uint8_t *o, uint32_t fp, uint8_t count, const dfe_meter_value *v)
+{
+    put_u32(o, fp);
+    o[4] = count;
+    for (unsigned i = 0; i < count; i++) {
+        put_u16(o + 5 + 6u * i, v[i].index);
+        put_u32(o + 7 + 6u * i, v[i].bits);
+    }
+}
+
+size_t dfe_meters_build(const dfe_meters *in, const dfe_meter_value *effective,
+                        const dfe_meter_value *block, uint8_t *out, size_t cap)
+{
+    size_t len = 2;
+    size_t pos = 2;
+    uint16_t m;
+
+    if (in == NULL || out == NULL) {
+        return 0;
+    }
+    m = in->streams_mask;
+    if ((m & ~KNOWN_STREAMS) != 0u ||
+        ((m & DFE_STREAM_EFFECTIVE) && effective == NULL && in->effective_count != 0u) ||
+        ((m & DFE_STREAM_BLOCK_METERS) && block == NULL && in->block_count != 0u)) {
+        return 0;
+    }
+    len += (m & DFE_STREAM_LEVELS) ? 8u : 0u;
+    len += (m & DFE_STREAM_EFFECTIVE) ? 5u + 6u * (size_t)in->effective_count : 0u;
+    len += (m & DFE_STREAM_BLOCK_METERS) ? 5u + 6u * (size_t)in->block_count : 0u;
+    if (len > cap || len > DFE_PROTO_MAX_PAYLOAD) {
+        return 0;
+    }
+    put_u16(out, m);
+    if (m & DFE_STREAM_LEVELS) {
+        put_u16(out + pos, (uint16_t)in->peak_l);
+        put_u16(out + pos + 2, (uint16_t)in->peak_r);
+        put_u16(out + pos + 4, (uint16_t)in->rms_l);
+        put_u16(out + pos + 6, (uint16_t)in->rms_r);
+        pos += 8;
+    }
+    if (m & DFE_STREAM_EFFECTIVE) {
+        put_pairs(out + pos, in->layout_fp, in->effective_count, effective);
+        pos += 5u + 6u * (size_t)in->effective_count;
+    }
+    if (m & DFE_STREAM_BLOCK_METERS) {
+        put_pairs(out + pos, in->meters_fp, in->block_count, block);
+    }
+    return len;
+}
+
+/* Locate one pair list at *pos and step over it. */
+static int get_list(const uint8_t *p, size_t len, size_t *pos, uint32_t *fp,
+                    uint8_t *count, size_t *first_pair)
+{
+    if (len - *pos < 5u) {
+        return 0;
+    }
+    *fp = get_u32(p + *pos);
+    *count = p[*pos + 4];
+    *first_pair = *pos + 5u;
+    if (len - *first_pair < 6u * (size_t)*count) {
+        return 0;
+    }
+    *pos = *first_pair + 6u * (size_t)*count;
+    return 1;
+}
+
+/* Reserved bits 1..4 would shift the data and are refused; bits above 6 would
+   follow the known data and are ignored. */
+static int walk_meters(const uint8_t *p, size_t len, dfe_meters *out,
+                       size_t *effective_at, size_t *block_at)
+{
+    size_t pos = 2;
+
+    if (p == NULL || len < 2u) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    out->streams_mask = get_u16(p);
+    if (out->streams_mask & 0x001Eu) {
+        return 0;
+    }
+    if (out->streams_mask & DFE_STREAM_LEVELS) {
+        if (len - pos < 8u) {
+            return 0;
+        }
+        out->peak_l = get_i16(p + pos);
+        out->peak_r = get_i16(p + pos + 2);
+        out->rms_l = get_i16(p + pos + 4);
+        out->rms_r = get_i16(p + pos + 6);
+        pos += 8;
+    }
+    if ((out->streams_mask & DFE_STREAM_EFFECTIVE) &&
+        !get_list(p, len, &pos, &out->layout_fp, &out->effective_count, effective_at)) {
+        return 0;
+    }
+    if ((out->streams_mask & DFE_STREAM_BLOCK_METERS) &&
+        !get_list(p, len, &pos, &out->meters_fp, &out->block_count, block_at)) {
+        return 0;
+    }
+    return 1;
+}
+
+int dfe_meters_parse(const uint8_t *payload, size_t len, dfe_meters *out)
+{
+    size_t effective_at = 0;
+    size_t block_at = 0;
+
+    return out != NULL && walk_meters(payload, len, out, &effective_at, &block_at);
+}
+
+static int pair_at(const uint8_t *payload, size_t len, unsigned i, int block, dfe_meter_value *out)
+{
+    dfe_meters m;
+    size_t effective_at = 0;
+    size_t block_at = 0;
+    size_t at;
+
+    if (out == NULL || !walk_meters(payload, len, &m, &effective_at, &block_at) ||
+        i >= (unsigned)(block ? m.block_count : m.effective_count)) {
+        return 0;
+    }
+    at = (block ? block_at : effective_at) + 6u * (size_t)i;
+    out->index = get_u16(payload + at);
+    out->bits = get_u32(payload + at + 2);
+    return 1;
+}
+
+int dfe_meters_effective(const uint8_t *payload, size_t len, unsigned i, dfe_meter_value *out)
+{
+    return pair_at(payload, len, i, 0, out);
+}
+
+int dfe_meters_block(const uint8_t *payload, size_t len, unsigned i, dfe_meter_value *out)
+{
+    return pair_at(payload, len, i, 1, out);
+}
+
+/* ------------------------------------------------------- load and EQ curve */
+
+size_t dfe_load_build(const dfe_load *in, const dfe_slot_load *slots, uint8_t *out, size_t cap)
+{
+    size_t len = DFE_LOAD_SIZE;
+
+    if (in == NULL || out == NULL) {
+        return 0;
+    }
+    if (in->flags & DFE_LOAD_HAS_SLOTS) {
+        if (slots == NULL && in->slot_count != 0u) {
+            return 0;
+        }
+        len += 5u + 6u * (size_t)in->slot_count;
+    }
+    if (len > cap || len > DFE_PROTO_MAX_PAYLOAD) {
+        return 0;
+    }
+    out[0] = in->flags;
+    put_u16(out + 1, in->mean_cdeg);
+    put_u16(out + 3, in->peak_cdeg);
+    put_u32(out + 5, in->overload_count);
+    put_u16(out + 9, in->window_ms);
+    if (in->flags & DFE_LOAD_HAS_SLOTS) {
+        put_u32(out + 11, in->layout_fp);
+        out[15] = in->slot_count;
+        for (unsigned i = 0; i < in->slot_count; i++) {
+            put_u16(out + 16 + 6u * i, slots[i].slot);
+            put_u16(out + 18 + 6u * i, slots[i].mean_cdeg);
+            put_u16(out + 20 + 6u * i, slots[i].peak_cdeg);
+        }
+    }
+    return len;
+}
+
+int dfe_load_parse(const uint8_t *payload, size_t len, dfe_load *out)
+{
+    size_t pos = DFE_LOAD_SIZE;
+    size_t first = 0;
+
+    if (payload == NULL || out == NULL || len < DFE_LOAD_SIZE) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    out->flags = payload[0];
+    out->mean_cdeg = get_u16(payload + 1);
+    out->peak_cdeg = get_u16(payload + 3);
+    out->overload_count = get_u32(payload + 5);
+    out->window_ms = get_u16(payload + 9);
+    if (out->flags & DFE_LOAD_HAS_SLOTS) {
+        return get_list(payload, len, &pos, &out->layout_fp, &out->slot_count, &first);
+    }
+    return 1;
+}
+
+int dfe_load_slot(const uint8_t *payload, size_t len, unsigned i, dfe_slot_load *out)
+{
+    dfe_load load;
+    const uint8_t *o;
+
+    if (out == NULL || !dfe_load_parse(payload, len, &load) || i >= load.slot_count) {
+        return 0;
+    }
+    o = payload + 16 + 6u * (size_t)i;
+    out->slot = get_u16(o);
+    out->mean_cdeg = get_u16(o + 2);
+    out->peak_cdeg = get_u16(o + 4);
+    return 1;
+}
+
+size_t dfe_eq_curve_request_build(const dfe_eq_curve_request *in, uint8_t *out, size_t cap)
+{
+    if (in == NULL || out == NULL || cap < 3u ||
+        in->n_points == 0u || in->n_points > DFE_EQ_POINTS_MAX) {
+        return 0;
+    }
+    put_u16(out, in->slot);
+    out[2] = in->n_points;
+    return 3;
+}
+
+int dfe_eq_curve_request_parse(const uint8_t *payload, size_t len, dfe_eq_curve_request *out)
+{
+    if (payload == NULL || out == NULL || len != 3u) {
+        return 0;
+    }
+    out->slot = get_u16(payload);
+    out->n_points = payload[2];
+    return out->n_points >= 1u && out->n_points <= DFE_EQ_POINTS_MAX;
+}
+
+size_t dfe_eq_curve_build(const dfe_eq_curve *in, const int16_t *cdb, uint8_t *out, size_t cap)
+{
+    size_t len;
+
+    if (in == NULL || out == NULL || in->n_points > DFE_EQ_POINTS_MAX ||
+        (cdb == NULL && in->n_points != 0u)) {
+        return 0;
+    }
+    len = 7u + 2u * (size_t)in->n_points;
+    if (cap < len) {
+        return 0;
+    }
+    put_u16(out, in->slot);
+    put_u16(out + 2, in->f_min_hz);
+    put_u16(out + 4, in->f_max_hz);
+    out[6] = in->n_points;
+    for (unsigned i = 0; i < in->n_points; i++) {
+        put_u16(out + 7 + 2u * i, (uint16_t)cdb[i]);
+    }
+    return len;
+}
+
+int dfe_eq_curve_parse(const uint8_t *payload, size_t len, dfe_eq_curve *out)
+{
+    if (payload == NULL || out == NULL || len < 7u) {
+        return 0;
+    }
+    out->slot = get_u16(payload);
+    out->f_min_hz = get_u16(payload + 2);
+    out->f_max_hz = get_u16(payload + 4);
+    out->n_points = payload[6];
+    return out->n_points <= DFE_EQ_POINTS_MAX && len - 7u >= 2u * (size_t)out->n_points;
+}
+
+int16_t dfe_eq_curve_point(const uint8_t *payload, unsigned i)
+{
+    return get_i16(payload + 7 + 2u * (size_t)i);
+}
+
+/* ---------------------------------------------------------- events and log */
+
+size_t dfe_event_build(const dfe_event *in, uint8_t *out, size_t cap)
+{
+    size_t pos = 1;
+    uint8_t raw[4];
+
+    if (in == NULL || out == NULL || cap < 1u) {
+        return 0;
+    }
+    out[0] = in->code;
+    if (in->has_rate_hz) {
+        put_u32(raw, in->rate_hz);
+        if (!dfe_proto_tlv_put(out, cap, &pos, 0x32, raw, 4)) return 0;
+    }
+    if (in->has_slot_bits && !dfe_proto_tlv_put(out, cap, &pos, 0x33, &in->slot_bits, 1)) {
+        return 0;
+    }
+    if (in->has_state_revision) {
+        put_u32(raw, in->state_revision);
+        if (!dfe_proto_tlv_put(out, cap, &pos, 0x34, raw, 4)) return 0;
+    }
+    if (in->has_reason && !dfe_proto_tlv_put(out, cap, &pos, 0x35, &in->reason, 1)) {
+        return 0;
+    }
+    if (in->preset_id != NULL && !dfe_proto_tlv_put(out, cap, &pos, 0x36, in->preset_id, 16)) {
+        return 0;
+    }
+    if (in->has_skipped) {
+        put_u16(raw, in->skipped);
+        if (!dfe_proto_tlv_put(out, cap, &pos, 0x37, raw, 2)) return 0;
+    }
+    return pos;
+}
+
+int dfe_event_parse(const uint8_t *payload, size_t len, dfe_event *out)
+{
+    static const uint8_t size[6] = { 4, 1, 4, 1, 16, 2 }; /* tags 0x32..0x37 */
+    dfe_proto_tlv item;
+    size_t pos = 1;
+    unsigned seen = 0;
+    int rc;
+
+    if (payload == NULL || out == NULL || len < 1u) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    out->code = payload[0];
+    while ((rc = dfe_proto_tlv_next(payload, len, &pos, &item)) == 1) {
+        unsigned i;
+        if (item.tag < 0x32u || item.tag > 0x37u) {
+            continue;
+        }
+        i = (unsigned)item.tag - 0x32u;
+        if (item.len != size[i] || (seen & (1u << i))) {
+            return 0;
+        }
+        seen |= 1u << i;
+        switch (item.tag) {
+        case 0x32: out->has_rate_hz = 1; out->rate_hz = get_u32(item.value); break;
+        case 0x33: out->has_slot_bits = 1; out->slot_bits = item.value[0]; break;
+        case 0x34: out->has_state_revision = 1; out->state_revision = get_u32(item.value); break;
+        case 0x35: out->has_reason = 1; out->reason = item.value[0]; break;
+        case 0x36: out->preset_id = item.value; break;
+        default: out->has_skipped = 1; out->skipped = get_u16(item.value); break;
+        }
+    }
+    return rc == 0;
+}
+
+size_t dfe_log_build(const dfe_log *in, uint8_t *out, size_t cap)
+{
+    size_t pos = 1;
+
+    if (in == NULL || out == NULL || cap < 1u) {
+        return 0;
+    }
+    out[0] = in->level;
+    if (in->text.len != 0u &&
+        !dfe_proto_tlv_put(out, cap, &pos, DFE_TAG_LOG_TEXT, in->text.ptr, in->text.len)) {
+        return 0;
+    }
+    return pos;
+}
+
+int dfe_log_parse(const uint8_t *payload, size_t len, dfe_log *out)
+{
+    dfe_proto_tlv item;
+    size_t pos = 1;
+    int rc;
+
+    if (payload == NULL || out == NULL || len < 1u) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    out->level = payload[0];
+    while ((rc = dfe_proto_tlv_next(payload, len, &pos, &item)) == 1) {
+        if (item.tag == DFE_TAG_LOG_TEXT) {
+            out->text.ptr = (const char *)item.value;
+            out->text.len = item.len;
+        }
+    }
+    return rc == 0;
+}

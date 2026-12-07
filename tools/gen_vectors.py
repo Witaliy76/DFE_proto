@@ -364,6 +364,161 @@ def params():
     return out
 
 
+def live():
+    out = []
+    add = make_adder(out)
+    rev = struct.pack("<BBI", 0x3E, 4, 7)
+
+    def good(name, message, mtype, payload, fields, flags=0, canonical=True):
+        add(name, message, mtype, 21, payload, fields=fields, flags=flags, canonical=canonical)
+
+    def bad(name, message, mtype, payload, flags=0):
+        add(name, message, mtype, 21, payload, valid=False, flags=flags)
+
+    # ACK
+    good("ack_ok", "ACK", 0xFE, bytes([13, 0]), dict(seq=13, result=0), flags=2)
+    good("ack_stale_layout", "ACK", 0xFE, bytes([13, 9]), dict(seq=13, result=9), flags=2)
+    good("ack_actual_rate", "ACK", 0xFE, bytes([14, 0, 0x3F, 1, 15]),
+         dict(seq=14, result=0, actual_rate_hz=15), flags=2)
+    bad("ack_short", "ACK", 0xFE, bytes([13]), flags=2)
+    bad("ack_rate_size", "ACK", 0xFE, bytes([13, 0, 0x3F, 2, 1, 0]), flags=2)
+
+    # bypass
+    good("bypass_read", "BYPASS", 0x4C, b"", dict(is_write=0))
+    good("bypass_on", "BYPASS", 0x4C, b"\x01", dict(is_write=1, on=1), flags=1)
+    good("bypass_revision", "BYPASS", 0x4C, b"\x00" + rev,
+         dict(is_write=1, on=0, expected_revision=7), flags=1)
+    bad("bypass_value_2", "BYPASS", 0x4C, b"\x02")
+    bad("bypass_unknown_tag", "BYPASS", 0x4C, b"\x01" + tlv(0x3F, "x"))
+    f = dict(on=1, transitioning=1, state_revision=9, origin_session_id=1)
+    p = struct.pack("<BBII", 1, 1, 9, 1)
+    good("bypass_state", "BYPASS_STATE", 0xCC, p, f)
+    bad("bypass_state_short", "BYPASS_STATE", 0xCC, p[:-1])
+
+    # volume
+    good("volume_read", "VOLUME_CMD", 0x48, b"", dict(is_write=0))
+    w = dict(is_write=1, volume_cdb=-2050, mute=0, balance_db=-3)
+    wp = struct.pack("<hBb", -2050, 0, -3)
+    good("volume_write", "VOLUME_CMD", 0x48, wp, w, flags=1)
+    good("volume_write_revision", "VOLUME_CMD", 0x48, wp + rev, dict(w, expected_revision=7), flags=1)
+    bad("volume_short", "VOLUME_CMD", 0x48, wp[:3])
+    bad("volume_mute_2", "VOLUME_CMD", 0x48, struct.pack("<hBb", 0, 2, 0))
+    bad("volume_stray_byte", "VOLUME_CMD", 0x48, wp + b"\0")
+    v = dict(volume_cdb=-32768, mute=1, balance_db=12, owner=2, state_revision=10,
+             origin_session_id=0)
+    vp = struct.pack("<hBbBII", -32768, 1, 12, 2, 10, 0)
+    good("volume_state", "VOLUME_STATE", 0xC4, vp, v)
+    bad("volume_state_short", "VOLUME_STATE", 0xC4, vp[:-1])
+
+    # subscribe
+    good("subscribe_levels", "SUBSCRIBE", 0x49, struct.pack("<HB", 1, 20),
+         dict(streams_mask=1, rate_hz=20), flags=1)
+    good("unsubscribe", "SUBSCRIBE", 0x49, struct.pack("<HB", 0, 0),
+         dict(streams_mask=0, rate_hz=0), flags=1)
+    sp = struct.pack("<HBIB", 0x41, 15, 0x11223344, 2) + b"\x05\x80"
+    good("subscribe_block_meters", "SUBSCRIBE", 0x49, sp,
+         dict(streams_mask=0x41, rate_hz=15, meters_fp=0x11223344, mask="0580"), flags=1)
+    bad("subscribe_short", "SUBSCRIBE", 0x49, b"\x01\x00")
+    bad("subscribe_extra", "SUBSCRIBE", 0x49, struct.pack("<HB", 1, 20) + b"\0")
+    bad("subscribe_no_tail", "SUBSCRIBE", 0x49, struct.pack("<HB", 0x40, 20))
+    bad("subscribe_mask_len_0", "SUBSCRIBE", 0x49, struct.pack("<HBIB", 0x40, 20, 1, 0))
+    bad("subscribe_mask_len_33", "SUBSCRIBE", 0x49, struct.pack("<HBIB", 0x40, 20, 1, 33) + bytes(33))
+    bad("subscribe_mask_cut", "SUBSCRIBE", 0x49, sp[:-1])
+
+    # meter list
+    good("get_meter_desc", "GET_METER_DESC", 0x5C, struct.pack("<HH", 0, 0),
+         dict(first_index=0, max_count=0))
+    gr = dict(index=0, slot=3, kind=2, value_type=0, min=0.0, max=24.0, id="limiter.gr_db", unit="dB")
+    clips = dict(index=1, slot=3, kind=4, value_type=1, min=0.0, max=0.0, id="limiter.clips")
+
+    def rec(r, tail=b""):
+        return (struct.pack("<HHBB", r["index"], r["slot"], r["kind"], r["value_type"]) +
+                f32(r["min"]) + f32(r["max"]) + short_str(r["id"]) +
+                short_str(r.get("unit", "")) + bytes([len(tail)]) + tail)
+
+    def head(count, first=0):
+        return struct.pack("<HHHI", first, count, 0, 0x11223344)
+
+    md = dict(first_index=0, meters_left=0, meters_fp=0x11223344, meters=[gr, clips])
+    good("meter_desc", "METER_DESC", 0xD7, head(2) + rec(gr) + rec(clips), md)
+    good("meter_desc_empty", "METER_DESC", 0xD7, head(0, 2), dict(md, first_index=2, meters=[]))
+    good("meter_desc_record_tlv", "METER_DESC", 0xD7, head(1) + rec(gr, tlv(0x3F, "z")),
+         dict(md, meters=[gr]), canonical=False)
+    for key, payload in (("count_too_big", head(2) + rec(gr)),
+                         ("empty_id", head(1) + rec(dict(gr, id=""))),
+                         ("long_unit", head(1) + rec(dict(gr, unit="u" * 16))),
+                         ("tlv_overrun", head(1) + rec(gr)[:-1] + b"\x03")):
+        bad("meter_desc_" + key, "METER_DESC", 0xD7, payload)
+
+    # meters
+    levels = struct.pack("<hhhh", -300, -450, -1500, -32768)
+    lv = dict(streams_mask=1, peak_l=-300, peak_r=-450, rms_l=-1500, rms_r=-32768)
+    good("meters_levels", "METERS", 0xC6, struct.pack("<H", 1) + levels, lv)
+
+    def pairs(fp, items):
+        return struct.pack("<IB", fp, len(items)) + b"".join(struct.pack("<HI", i, b) for i, b in items)
+
+    nan, six = 0x7FC00000, struct.unpack("<I", f32(6.5))[0]
+    all_p = (struct.pack("<H", 0x61) + levels + pairs(0x0095B3D4, [(1, six)]) +
+             pairs(0x11223344, [(0, nan), (1, 7)]))
+    good("meters_all", "METERS", 0xC6, all_p,
+         dict(lv, streams_mask=0x61, layout_fp=0x0095B3D4, effective=[dict(index=1, bits=six)],
+              meters_fp=0x11223344, block=[dict(index=0, bits=nan), dict(index=1, bits=7)]))
+    good("meters_future_stream", "METERS", 0xC6, struct.pack("<H", 0x81) + levels + b"\x01",
+         dict(lv, streams_mask=0x81), canonical=False)
+    bad("meters_levels_cut", "METERS", 0xC6, struct.pack("<H", 1) + levels[:-1])
+    bad("meters_list_cut", "METERS", 0xC6, all_p[:-1])
+    bad("meters_reserved_stream", "METERS", 0xC6, struct.pack("<H", 3) + levels)
+
+    # load
+    good("get_load", "GET_LOAD", 0x50, b"", {})
+    bad("get_load_with_payload", "GET_LOAD", 0x50, b"\0")
+    l = dict(flags=0, mean_cdeg=2150, peak_cdeg=4000, overload_count=2, window_ms=500)
+    lp = struct.pack("<BHHIH", 0, 2150, 4000, 2, 500)
+    good("load", "LOAD", 0xC8, lp, l)
+    slots = [dict(slot=0, mean_cdeg=100, peak_cdeg=150), dict(slot=1, mean_cdeg=900, peak_cdeg=1200)]
+    lsp = (struct.pack("<BHHIH", 1, 2150, 4000, 2, 500) + struct.pack("<IB", 0x0095B3D4, 2) +
+           b"".join(struct.pack("<HHH", s["slot"], s["mean_cdeg"], s["peak_cdeg"]) for s in slots))
+    good("load_slots", "LOAD", 0xC8, lsp, dict(l, flags=1, layout_fp=0x0095B3D4, slots=slots))
+    bad("load_short", "LOAD", 0xC8, lp[:-1])
+    bad("load_slots_cut", "LOAD", 0xC8, lsp[:-1])
+
+    # EQ curve
+    q = struct.pack("<HB", 1, 64)
+    good("get_eq_curve", "GET_EQ_CURVE", 0x4E, q, dict(slot=1, n_points=64))
+    bad("get_eq_curve_zero", "GET_EQ_CURVE", 0x4E, struct.pack("<HB", 1, 0))
+    bad("get_eq_curve_129", "GET_EQ_CURVE", 0x4E, struct.pack("<HB", 1, 129))
+    bad("get_eq_curve_long", "GET_EQ_CURVE", 0x4E, q + b"\0")
+    pts = [-1200, 0, 350]
+    cp = struct.pack("<HHHB", 1, 20, 20000, 3) + struct.pack("<hhh", *pts)
+    good("eq_curve", "EQ_CURVE", 0xCA, cp,
+         dict(slot=1, f_min_hz=20, f_max_hz=20000, points=pts))
+    bad("eq_curve_cut", "EQ_CURVE", 0xCA, cp[:-1])
+
+    # events and log
+    def u32tlv(tag, value):
+        return raw_tlv(tag, struct.pack("<I", value))
+
+    good("event_booted", "EVENT", 0x89, b"\x04", dict(code=4))
+    fmt = b"\x41" + u32tlv(0x32, 44100) + raw_tlv(0x33, b"\x20")
+    good("event_format_changed", "EVENT", 0x89, fmt, dict(code=0x41, rate_hz=44100, slot_bits=32))
+    rs = b"\x4a" + u32tlv(0x34, 12) + raw_tlv(0x35, b"\x01")
+    good("event_state_resync", "EVENT", 0x89, rs, dict(code=0x4A, state_revision=12, reason=1))
+    pid = bytes(range(16))
+    good("event_preset_applied", "EVENT", 0x89,
+         b"\x44" + raw_tlv(0x36, pid) + raw_tlv(0x37, struct.pack("<H", 2)),
+         dict(code=0x44, preset_id=pid.hex(), skipped=2))
+    good("event_unknown_tag", "EVENT", 0x89, b"\x04" + tlv(0x3F, "x"), dict(code=4), canonical=False)
+    bad("event_empty", "EVENT", 0x89, b"")
+    bad("event_rate_size", "EVENT", 0x89, b"\x41" + raw_tlv(0x32, b"\0\0"))
+    bad("event_tlv_cut", "EVENT", 0x89, fmt[:-1])
+    good("log", "LOG", 0x8A, b"\x02" + tlv(0x20, "i2s clock lost"),
+         dict(level=2, text="i2s clock lost"))
+    bad("log_empty", "LOG", 0x8A, b"")
+    bad("log_tlv_cut", "LOG", 0x8A, b"\x01\x20\x05ab")
+    return out
+
+
 def flatten(value, prefix=""):
     if isinstance(value, dict):
         for k, v in value.items():
@@ -410,7 +565,7 @@ def render_header(vs):
 
 
 def main():
-    sets = {"handshake": handshake(), "blocks": blocks(), "params": params()}
+    sets = {"handshake": handshake(), "blocks": blocks(), "params": params(), "live": live()}
     vs = [v for group in sets.values() for v in group]
     assert len({v["name"] for v in vs}) == len(vs)
     assert crc16(b"123456789") == 0x29B1

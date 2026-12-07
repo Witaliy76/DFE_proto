@@ -1727,3 +1727,346 @@ int dfe_log_parse(const uint8_t *payload, size_t len, dfe_log *out)
     }
     return rc == 0;
 }
+
+/* ---------------------------------------------------------------- sessions */
+
+size_t dfe_session_open_build(const dfe_session_open *in, uint8_t *out, size_t cap)
+{
+    size_t len;
+    size_t pos = 17;
+
+    if (in == NULL || out == NULL || in->client_id == NULL ||
+        in->requested_role < 1u || in->requested_role > 3u ||
+        in->name.ptr == NULL || in->name.len < 1u || in->name.len > 31u ||
+        in->version.ptr == NULL || in->version.len < 1u || in->version.len > 23u) {
+        return 0;
+    }
+    len = 23u + (size_t)in->name.len + (size_t)in->version.len;
+    if (cap < len) {
+        return 0;
+    }
+    memcpy(out, in->client_id, 16);
+    out[16] = in->requested_role;
+    out[pos++] = in->name.len;
+    memcpy(out + pos, in->name.ptr, in->name.len);
+    pos += in->name.len;
+    out[pos++] = in->version.len;
+    memcpy(out + pos, in->version.ptr, in->version.len);
+    pos += in->version.len;
+    put_u32(out + pos, in->client_capabilities);
+    return len;
+}
+
+int dfe_session_open_parse(const uint8_t *payload, size_t len, dfe_session_open *out)
+{
+    size_t name_len;
+    size_t ver_len;
+
+    if (payload == NULL || out == NULL || len < 25u ||
+        payload[16] < 1u || payload[16] > 3u) {
+        return 0;
+    }
+    name_len = payload[17];
+    if (name_len < 1u || name_len > 31u || len < 24u + name_len) {
+        return 0;
+    }
+    ver_len = payload[18 + name_len];
+    if (ver_len < 1u || ver_len > 23u || len != 23u + name_len + ver_len) {
+        return 0;
+    }
+    out->client_id = payload;
+    out->requested_role = payload[16];
+    out->name.ptr = (const char *)(payload + 18);
+    out->name.len = (uint8_t)name_len;
+    out->version.ptr = (const char *)(payload + 19 + name_len);
+    out->version.len = (uint8_t)ver_len;
+    out->client_capabilities = get_u32(payload + 19 + name_len + ver_len);
+    return 1;
+}
+
+size_t dfe_session_info_build(const dfe_session_info *in, uint8_t *out, size_t cap)
+{
+    if (in == NULL || out == NULL || cap < DFE_SESSION_INFO_SIZE) {
+        return 0;
+    }
+    put_u32(out, in->session_id);
+    out[4] = in->granted_role;
+    out[5] = in->max_inflight;
+    out[6] = in->heartbeat_s;
+    out[7] = in->session_flags;
+    put_u32(out + 8, in->boot_id);
+    return DFE_SESSION_INFO_SIZE;
+}
+
+int dfe_session_info_parse(const uint8_t *payload, size_t len, dfe_session_info *out)
+{
+    if (payload == NULL || out == NULL || len < DFE_SESSION_INFO_SIZE) {
+        return 0;
+    }
+    out->session_id = get_u32(payload);
+    out->granted_role = payload[4];
+    out->max_inflight = payload[5];
+    out->heartbeat_s = payload[6];
+    out->session_flags = payload[7];
+    out->boot_id = get_u32(payload + 8);
+    return 1;
+}
+
+/* ------------------------------------------------------------- Coordinator */
+
+static size_t mask_bytes(uint16_t count)
+{
+    return ((size_t)count + 7u) / 8u;
+}
+
+int dfe_auto_cmd_build(const dfe_auto_cmd *in, uint8_t *out, size_t cap, size_t *len)
+{
+    size_t need = 0;
+
+    if (in == NULL || len == NULL) {
+        return 0;
+    }
+    if (in->is_write) {
+        need = 8u + mask_bytes(in->count);
+        if (out == NULL || in->mask == NULL || in->count == 0u ||
+            need > cap || need > DFE_PROTO_MAX_PAYLOAD) {
+            return 0;
+        }
+        put_u32(out, in->layout_fp);
+        put_u16(out + 4, in->first_index);
+        put_u16(out + 6, in->count);
+        memcpy(out + 8, in->mask, mask_bytes(in->count));
+    }
+    *len = need;
+    return 1;
+}
+
+int dfe_auto_cmd_parse(const uint8_t *payload, size_t len, dfe_auto_cmd *out)
+{
+    if (out == NULL || (payload == NULL && len != 0u)) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    if (len == 0u) {
+        return 1;
+    }
+    if (len < 9u) {
+        return 0;
+    }
+    out->is_write = 1;
+    out->layout_fp = get_u32(payload);
+    out->first_index = get_u16(payload + 4);
+    out->count = get_u16(payload + 6);
+    out->mask = payload + 8;
+    return out->count != 0u && len == 8u + mask_bytes(out->count);
+}
+
+size_t dfe_auto_state_build(const dfe_auto_state *in, uint8_t *out, size_t cap)
+{
+    size_t n;
+    size_t len;
+
+    if (in == NULL || out == NULL || (in->mask == NULL && in->count != 0u)) {
+        return 0;
+    }
+    n = mask_bytes(in->count);
+    len = 16u + n;
+    if (len > cap || len > DFE_PROTO_MAX_PAYLOAD) {
+        return 0;
+    }
+    put_u32(out, in->layout_fp);
+    put_u16(out + 4, in->first_index);
+    put_u16(out + 6, in->count);
+    if (n != 0u) {
+        memcpy(out + 8, in->mask, n);
+    }
+    put_u32(out + 8 + n, in->state_revision);
+    put_u32(out + 12 + n, in->origin_session_id);
+    return len;
+}
+
+int dfe_auto_state_parse(const uint8_t *payload, size_t len, dfe_auto_state *out)
+{
+    size_t n;
+
+    if (payload == NULL || out == NULL || len < 16u) {
+        return 0;
+    }
+    out->layout_fp = get_u32(payload);
+    out->first_index = get_u16(payload + 4);
+    out->count = get_u16(payload + 6);
+    n = mask_bytes(out->count);
+    if (len < 16u + n) {
+        return 0;
+    }
+    out->mask = payload + 8;
+    out->state_revision = get_u32(payload + 8 + n);
+    out->origin_session_id = get_u32(payload + 12 + n);
+    return 1;
+}
+
+/* The switch has the same shape as the BYPASS command. */
+int dfe_coord_cmd_build(const dfe_coord_cmd *in, uint8_t *out, size_t cap, size_t *len)
+{
+    dfe_bypass_cmd b;
+
+    if (in == NULL) {
+        return 0;
+    }
+    b.is_write = in->is_write;
+    b.on = in->on;
+    b.has_expected_revision = in->has_expected_revision;
+    b.expected_revision = in->expected_revision;
+    return dfe_bypass_cmd_build(&b, out, cap, len);
+}
+
+int dfe_coord_cmd_parse(const uint8_t *payload, size_t len, dfe_coord_cmd *out)
+{
+    dfe_bypass_cmd b;
+
+    if (out == NULL || !dfe_bypass_cmd_parse(payload, len, &b)) {
+        return 0;
+    }
+    out->is_write = b.is_write;
+    out->on = b.on;
+    out->has_expected_revision = b.has_expected_revision;
+    out->expected_revision = b.expected_revision;
+    return 1;
+}
+
+size_t dfe_coord_state_build(const dfe_coord_state *in, uint8_t *out, size_t cap)
+{
+    if (in == NULL || out == NULL || cap < DFE_COORD_STATE_SIZE) {
+        return 0;
+    }
+    out[0] = in->on;
+    put_u32(out + 1, in->state_revision);
+    put_u32(out + 5, in->origin_session_id);
+    return DFE_COORD_STATE_SIZE;
+}
+
+int dfe_coord_state_parse(const uint8_t *payload, size_t len, dfe_coord_state *out)
+{
+    if (payload == NULL || out == NULL || len < DFE_COORD_STATE_SIZE) {
+        return 0;
+    }
+    out->on = payload[0];
+    out->state_revision = get_u32(payload + 1);
+    out->origin_session_id = get_u32(payload + 5);
+    return 1;
+}
+
+/* ------------------------------------- reset, stream, volume owner, format */
+
+size_t dfe_reset_cmd_build(const dfe_reset_cmd *in, uint8_t *out, size_t cap)
+{
+    size_t pos = 4;
+
+    if (in == NULL || out == NULL || cap < pos || in->mask == 0u ||
+        (in->mask & ~(uint32_t)DFE_RESET_FACTORY) != 0u) {
+        return 0;
+    }
+    put_u32(out, in->mask);
+    if (!put_revision_tail(out, cap, &pos, in->has_expected_revision, in->expected_revision)) {
+        return 0;
+    }
+    return pos;
+}
+
+int dfe_reset_cmd_parse(const uint8_t *payload, size_t len, dfe_reset_cmd *out)
+{
+    if (payload == NULL || out == NULL || len < 4u) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    out->mask = get_u32(payload);
+    return out->mask != 0u && (out->mask & ~(uint32_t)DFE_RESET_FACTORY) == 0u &&
+           get_revision_tail(payload, len, 4, &out->has_expected_revision, &out->expected_revision);
+}
+
+size_t dfe_stream_cmd_build(const dfe_stream_cmd *in, uint8_t *out, size_t cap)
+{
+    size_t pos = 1;
+
+    if (in == NULL || out == NULL || cap < pos || in->kind < 1u || in->kind > 3u ||
+        in->station_id.len > DFE_STATION_ID_MAX) {
+        return 0;
+    }
+    out[0] = in->kind;
+    if (in->station_id.len != 0u &&
+        !dfe_proto_tlv_put(out, cap, &pos, DFE_TAG_STATION_ID,
+                           in->station_id.ptr, in->station_id.len)) {
+        return 0;
+    }
+    return pos;
+}
+
+int dfe_stream_cmd_parse(const uint8_t *payload, size_t len, dfe_stream_cmd *out)
+{
+    dfe_proto_tlv item;
+    size_t pos = 1;
+    int seen = 0;
+    int rc;
+
+    if (payload == NULL || out == NULL || len < 1u || payload[0] < 1u || payload[0] > 3u) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    out->kind = payload[0];
+    while ((rc = dfe_proto_tlv_next(payload, len, &pos, &item)) == 1) {
+        if (item.tag != DFE_TAG_STATION_ID || item.len > DFE_STATION_ID_MAX || seen) {
+            return 0;
+        }
+        seen = 1;
+        out->station_id.ptr = (const char *)item.value;
+        out->station_id.len = item.len;
+    }
+    return rc == 0;
+}
+
+int dfe_owner_cmd_build(const dfe_owner_cmd *in, uint8_t *out, size_t cap, size_t *len)
+{
+    if (in == NULL || len == NULL) {
+        return 0;
+    }
+    if (in->is_write) {
+        if (out == NULL || cap < 1u || in->owner > 2u) {
+            return 0;
+        }
+        out[0] = in->owner;
+    }
+    *len = in->is_write ? 1u : 0u;
+    return 1;
+}
+
+int dfe_owner_cmd_parse(const uint8_t *payload, size_t len, dfe_owner_cmd *out)
+{
+    if (out == NULL || len > 1u || (payload == NULL && len != 0u)) {
+        return 0;
+    }
+    out->is_write = (uint8_t)len;
+    out->owner = len ? payload[0] : 0u;
+    return out->owner <= 2u;
+}
+
+size_t dfe_format_build(const dfe_format *in, uint8_t *out, size_t cap)
+{
+    if (in == NULL || out == NULL || cap < DFE_FORMAT_SIZE) {
+        return 0;
+    }
+    put_u32(out, in->rate_hz);
+    out[4] = in->slot_bits;
+    out[5] = in->state;
+    return DFE_FORMAT_SIZE;
+}
+
+int dfe_format_parse(const uint8_t *payload, size_t len, dfe_format *out)
+{
+    if (payload == NULL || out == NULL || len < DFE_FORMAT_SIZE) {
+        return 0;
+    }
+    out->rate_hz = get_u32(payload);
+    out->slot_bits = payload[4];
+    out->state = payload[5];
+    return 1;
+}

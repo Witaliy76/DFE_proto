@@ -16,7 +16,8 @@ Copyright (c) 2026 Witaliy76.
 The codec covers PING, PONG, PROTOCOL_INFO, DEVICE_INFO, CAPS, BLOCK_DESC,
 SET_BLOCK, BLOCK_EVENT, DESC, STATE, SET_PARAM, PARAM, the layout
 fingerprint, ACK, BYPASS, VOLUME, SUBSCRIBE, METER_DESC, METERS, LOAD,
-EQ_CURVE, EVENT and LOG: all messages of the base level.
+EQ_CURVE, EVENT and LOG: all messages of the base level; also sessions,
+Coordinator, RESET, STREAM, VOLUME_OWNER and FORMAT.
 
 ## Golden vectors
 Each entry of `vectors/*.json` has the full frame (`frame`), its payload

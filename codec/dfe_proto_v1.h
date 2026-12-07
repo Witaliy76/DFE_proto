@@ -5,7 +5,8 @@
  * Covered so far: PING, PONG, PROTOCOL_INFO, DEVICE_INFO, CAPS, BLOCK_DESC,
  * SET_BLOCK, BLOCK_EVENT, DESC, STATE, SET_PARAM, PARAM, their requests, the
  * layout fingerprint, ACK, BYPASS, VOLUME, SUBSCRIBE, METER_DESC, METERS, LOAD,
- * EQ_CURVE, EVENT and LOG: everything of the base level. Floats are IEEE 754 binary32.
+ * EQ_CURVE, EVENT and LOG: everything of the base level; plus sessions,
+ * Coordinator, RESET, STREAM, VOLUME_OWNER and FORMAT. Floats are IEEE 754 binary32.
  *
  * Plain C99: no heap, no globals. Builders and parsers work on payloads; the
  * frame envelope is in dfe_proto.h.
@@ -563,6 +564,126 @@ typedef struct {
 
 size_t dfe_log_build(const dfe_log *in, uint8_t *out, size_t cap);
 int dfe_log_parse(const uint8_t *payload, size_t len, dfe_log *out);
+
+/* ------------------------------------------------------------ sessions */
+
+#define DFE_MSG_SESSION_OPEN 0x53u
+#define DFE_MSG_SESSION_CLOSE 0x54u /* no payload */
+#define DFE_MSG_SESSION_INFO 0xD2u
+#define DFE_SESSION_INFO_SIZE 12u
+
+typedef struct {
+    const uint8_t *client_id; /* 16 bytes */
+    uint8_t requested_role;   /* 1 observer, 2 controller, 3 admin */
+    dfe_str name;             /* 1..31 */
+    dfe_str version;          /* 1..23 */
+    uint32_t client_capabilities;
+} dfe_session_open;
+
+typedef struct {
+    uint32_t session_id;
+    uint8_t granted_role;
+    uint8_t max_inflight;
+    uint8_t heartbeat_s;
+    uint8_t session_flags;
+    uint32_t boot_id;
+} dfe_session_info;
+
+size_t dfe_session_open_build(const dfe_session_open *in, uint8_t *out, size_t cap);
+int dfe_session_open_parse(const uint8_t *payload, size_t len, dfe_session_open *out);
+size_t dfe_session_info_build(const dfe_session_info *in, uint8_t *out, size_t cap);
+int dfe_session_info_parse(const uint8_t *payload, size_t len, dfe_session_info *out);
+
+/* --------------------------------------------------------- Coordinator */
+
+#define DFE_MSG_AUTO 0x5Au
+#define DFE_MSG_COORDINATOR 0x5Bu
+#define DFE_MSG_AUTO_STATE 0xD5u
+#define DFE_MSG_COORD_STATE 0xD6u
+#define DFE_COORD_STATE_SIZE 9u
+
+/* Check boxes: an empty payload reads all (is_write 0). `mask` holds
+   (count + 7) / 8 bytes, the lowest bit of the first one is first_index. */
+typedef struct {
+    uint8_t is_write;
+    uint32_t layout_fp;
+    uint16_t first_index;
+    uint16_t count;
+    const uint8_t *mask;
+} dfe_auto_cmd;
+
+typedef struct {
+    uint32_t layout_fp;
+    uint16_t first_index;
+    uint16_t count;
+    const uint8_t *mask;
+    uint32_t state_revision;
+    uint32_t origin_session_id;
+} dfe_auto_state;
+
+typedef struct {
+    uint8_t is_write;
+    uint8_t on; /* 0 or 1 */
+    uint8_t has_expected_revision;
+    uint32_t expected_revision;
+} dfe_coord_cmd;
+
+typedef struct {
+    uint8_t on;
+    uint32_t state_revision;
+    uint32_t origin_session_id;
+} dfe_coord_state;
+
+int dfe_auto_cmd_build(const dfe_auto_cmd *in, uint8_t *out, size_t cap, size_t *len);
+int dfe_auto_cmd_parse(const uint8_t *payload, size_t len, dfe_auto_cmd *out);
+size_t dfe_auto_state_build(const dfe_auto_state *in, uint8_t *out, size_t cap);
+int dfe_auto_state_parse(const uint8_t *payload, size_t len, dfe_auto_state *out);
+int dfe_coord_cmd_build(const dfe_coord_cmd *in, uint8_t *out, size_t cap, size_t *len);
+int dfe_coord_cmd_parse(const uint8_t *payload, size_t len, dfe_coord_cmd *out);
+size_t dfe_coord_state_build(const dfe_coord_state *in, uint8_t *out, size_t cap);
+int dfe_coord_state_parse(const uint8_t *payload, size_t len, dfe_coord_state *out);
+
+/* ------------------------------ reset, stream, volume owner, format */
+
+#define DFE_MSG_STREAM 0x4Au
+#define DFE_MSG_RESET 0x4Bu
+#define DFE_MSG_VOLUME_OWNER 0x4Du
+#define DFE_MSG_FORMAT 0xC5u
+#define DFE_TAG_STATION_ID 0x30u
+#define DFE_STATION_ID_MAX 63u
+#define DFE_RESET_FACTORY 0x1Fu
+#define DFE_FORMAT_SIZE 6u
+
+typedef struct {
+    uint32_t mask; /* bits of DFE_RESET_FACTORY, not zero */
+    uint8_t has_expected_revision;
+    uint32_t expected_revision;
+} dfe_reset_cmd;
+
+typedef struct {
+    uint8_t kind;       /* 1 start, 2 stop, 3 source change */
+    dfe_str station_id; /* len 0 when absent */
+} dfe_stream_cmd;
+
+typedef struct {
+    uint8_t is_write;
+    uint8_t owner; /* 0 shared, 1 module, 2 host */
+} dfe_owner_cmd;
+
+typedef struct {
+    uint32_t rate_hz; /* 0 unknown */
+    uint8_t slot_bits;
+    uint8_t state; /* 0 running, 1 no clocks, 2 format error */
+} dfe_format;
+
+size_t dfe_reset_cmd_build(const dfe_reset_cmd *in, uint8_t *out, size_t cap);
+int dfe_reset_cmd_parse(const uint8_t *payload, size_t len, dfe_reset_cmd *out);
+size_t dfe_stream_cmd_build(const dfe_stream_cmd *in, uint8_t *out, size_t cap);
+int dfe_stream_cmd_parse(const uint8_t *payload, size_t len, dfe_stream_cmd *out);
+int dfe_owner_cmd_build(const dfe_owner_cmd *in, uint8_t *out, size_t cap, size_t *len);
+int dfe_owner_cmd_parse(const uint8_t *payload, size_t len, dfe_owner_cmd *out);
+size_t dfe_format_build(const dfe_format *in, uint8_t *out, size_t cap);
+int dfe_format_parse(const uint8_t *payload, size_t len, dfe_format *out);
 
 #ifdef __cplusplus
 } /* extern "C" */

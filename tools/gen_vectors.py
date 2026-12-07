@@ -519,6 +519,97 @@ def live():
     return out
 
 
+def control():
+    out = []
+    add = make_adder(out)
+    rev = struct.pack("<BBI", 0x3E, 4, 7)
+
+    def good(name, message, mtype, payload, fields, flags=0):
+        add(name, message, mtype, 31, payload, fields=fields, flags=flags)
+
+    def bad(name, message, mtype, payload):
+        add(name, message, mtype, 31, payload, valid=False)
+
+    # sessions
+    cid = bytes(range(0xA0, 0xB0))
+
+    def opening(role, name, version):
+        return cid + bytes([role]) + short_str(name) + short_str(version) + struct.pack("<I", 0)
+
+    sp = opening(2, "SB16remote", "0.1")
+    good("session_open", "SESSION_OPEN", 0x53, sp,
+         dict(client_id=cid.hex(), requested_role=2, name="SB16remote", version="0.1",
+              client_capabilities=0), flags=1)
+    bad("session_open_role_0", "SESSION_OPEN", 0x53, opening(0, "a", "1"))
+    bad("session_open_role_4", "SESSION_OPEN", 0x53, opening(4, "a", "1"))
+    bad("session_open_no_name", "SESSION_OPEN", 0x53, opening(1, "", "1"))
+    bad("session_open_long_name", "SESSION_OPEN", 0x53, opening(1, "n" * 32, "1"))
+    bad("session_open_long_version", "SESSION_OPEN", 0x53, opening(1, "a", "v" * 24))
+    bad("session_open_short", "SESSION_OPEN", 0x53, sp[:-1])
+    bad("session_open_extra", "SESSION_OPEN", 0x53, sp + b"\0")
+    good("session_close", "SESSION_CLOSE", 0x54, b"", {}, flags=1)
+    bad("session_close_with_payload", "SESSION_CLOSE", 0x54, b"\0")
+    ip = struct.pack("<IBBBBI", 5, 2, 4, 10, 0, 0x12345678)
+    good("session_info", "SESSION_INFO", 0xD2, ip,
+         dict(session_id=5, granted_role=2, max_inflight=4, heartbeat_s=10, session_flags=0,
+              boot_id=0x12345678))
+    bad("session_info_short", "SESSION_INFO", 0xD2, ip[:-1])
+
+    # Coordinator check boxes
+    good("auto_read", "AUTO", 0x5A, b"", dict(is_write=0))
+    ap = struct.pack("<IHH", 0x0095B3D4, 2, 10) + b"\x05\x02"
+    af = dict(layout_fp=0x0095B3D4, first_index=2, count=10, mask="0502")
+    good("auto_write", "AUTO", 0x5A, ap, dict(af, is_write=1), flags=1)
+    bad("auto_count_0", "AUTO", 0x5A, struct.pack("<IHH", 1, 0, 0) + b"\0")
+    bad("auto_mask_short", "AUTO", 0x5A, ap[:-1])
+    bad("auto_mask_long", "AUTO", 0x5A, ap + b"\0")
+    sp = ap + struct.pack("<II", 12, 5)
+    good("auto_state", "AUTO_STATE", 0xD5, sp, dict(af, state_revision=12, origin_session_id=5))
+    bad("auto_state_short", "AUTO_STATE", 0xD5, sp[:-1])
+
+    # Coordinator switch
+    good("coord_read", "COORDINATOR", 0x5B, b"", dict(is_write=0))
+    good("coord_on", "COORDINATOR", 0x5B, b"\x01", dict(is_write=1, on=1), flags=1)
+    good("coord_revision", "COORDINATOR", 0x5B, b"\x00" + rev,
+         dict(is_write=1, on=0, expected_revision=7), flags=1)
+    bad("coord_value_2", "COORDINATOR", 0x5B, b"\x02")
+    cp = struct.pack("<BII", 1, 13, 0)
+    good("coord_state", "COORD_STATE", 0xD6, cp,
+         dict(on=1, state_revision=13, origin_session_id=0))
+    bad("coord_state_short", "COORD_STATE", 0xD6, cp[:-1])
+
+    # reset
+    good("reset_factory", "RESET", 0x4B, struct.pack("<I", 0x1F), dict(mask=31), flags=1)
+    good("reset_params_revision", "RESET", 0x4B, struct.pack("<I", 1) + rev,
+         dict(mask=1, expected_revision=7), flags=1)
+    bad("reset_mask_0", "RESET", 0x4B, struct.pack("<I", 0))
+    bad("reset_unknown_bit", "RESET", 0x4B, struct.pack("<I", 0x20))
+    bad("reset_short", "RESET", 0x4B, b"\x01\0\0")
+    bad("reset_unknown_tag", "RESET", 0x4B, struct.pack("<I", 1) + tlv(0x30, "x"))
+
+    # stream
+    good("stream_start", "STREAM", 0x4A, b"\x01" + tlv(0x30, "radio-1"),
+         dict(kind=1, station_id="radio-1"), flags=1)
+    good("stream_stop", "STREAM", 0x4A, b"\x02", dict(kind=2), flags=1)
+    bad("stream_kind_0", "STREAM", 0x4A, b"\x00")
+    bad("stream_kind_4", "STREAM", 0x4A, b"\x04")
+    bad("stream_long_station", "STREAM", 0x4A, b"\x01" + tlv(0x30, "s" * 64))
+    bad("stream_expected_revision", "STREAM", 0x4A, b"\x01" + rev)
+    bad("stream_two_stations", "STREAM", 0x4A, b"\x01" + tlv(0x30, "a") + tlv(0x30, "b"))
+
+    # volume owner and format
+    good("owner_read", "VOLUME_OWNER", 0x4D, b"", dict(is_write=0))
+    good("owner_module", "VOLUME_OWNER", 0x4D, b"\x01", dict(is_write=1, owner=1), flags=1)
+    bad("owner_3", "VOLUME_OWNER", 0x4D, b"\x03")
+    bad("owner_long", "VOLUME_OWNER", 0x4D, b"\x01\x00")
+    fp = struct.pack("<IBB", 44100, 32, 0)
+    good("format", "FORMAT", 0xC5, fp, dict(rate_hz=44100, slot_bits=32, state=0))
+    good("format_no_clocks", "FORMAT", 0xC5, struct.pack("<IBB", 0, 0, 1),
+         dict(rate_hz=0, slot_bits=0, state=1))
+    bad("format_short", "FORMAT", 0xC5, fp[:-1])
+    return out
+
+
 def flatten(value, prefix=""):
     if isinstance(value, dict):
         for k, v in value.items():
@@ -565,7 +656,7 @@ def render_header(vs):
 
 
 def main():
-    sets = {"handshake": handshake(), "blocks": blocks(), "params": params(), "live": live()}
+    sets = {"handshake": handshake(), "blocks": blocks(), "params": params(), "live": live(), "control": control()}
     vs = [v for group in sets.values() for v in group]
     assert len({v["name"] for v in vs}) == len(vs)
     assert crc16(b"123456789") == 0x29B1

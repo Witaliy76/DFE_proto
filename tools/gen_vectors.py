@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Build the golden vectors straight from docs/PROTOCOL.md (no C code involved).
 
-Writes vectors/handshake.json (the reference set) and tests/vectors_data.h (the
-same data for the C test).  --check verifies that both files are up to date.
+Writes vectors/*.json (the reference set) and tests/vectors_data.h (the same
+data for the C test).  --check verifies that all files are up to date.
 """
 import json
 import struct
@@ -60,9 +60,7 @@ def device_info(f):
     return dev_fixed(f) + b"".join(tlv(t, f[k]) for k, t in DEV_TAGS if k in f)
 
 
-def vectors():
-    out = []
-
+def make_adder(out):
     def add(name, message, mtype, seq, payload, valid=True, fields=None,
             canonical=True, flags=0):
         out.append({
@@ -72,6 +70,12 @@ def vectors():
             "valid": valid, "canonical": valid and canonical,
             "fields": fields or {},
         })
+    return add
+
+
+def handshake():
+    out = []
+    add = make_adder(out)
 
     add("ping", "PING", 0x0D, 1, b"")
     add("get_protocol_info", "GET_PROTOCOL_INFO", 0x52, 2, b"")
@@ -114,6 +118,113 @@ def vectors():
     return out
 
 
+def caps_payload(f, tail=None):
+    head = struct.pack("<BIHHIIB", f["dsp_proto_version"], f["layout_fp"],
+                       f["param_count"], f["slot_count"], f["feature_bits"],
+                       f["max_rate_hz"], f["slot_bits_mask"])
+    if tail is None:
+        tail = tlv(0x34, f["name"]) + tlv(0x35, f["core_version"]) + tlv(0x36, f["fw_version"])
+    return head + tail
+
+
+def short_str(text):
+    raw = text.encode("utf-8")
+    return bytes([len(raw)]) + raw
+
+
+def record(r, tail=b""):
+    return (struct.pack("<HB", r["slot"], r["flags"]) + short_str(r["name"]) +
+            short_str(r["type_id"]) + bytes([len(tail)]) + tail)
+
+
+def block_header(f, count=None):
+    return struct.pack("<HHHII", f["first_index"], len(f["slots"]) if count is None else count,
+                       f["slots_left"], f["layout_fp"], f["state_revision"])
+
+
+def blocks():
+    out = []
+    add = make_adder(out)
+
+    add("get_caps", "GET_CAPS", 0x40, 4, b"")
+    add("get_caps_with_payload", "GET_CAPS", 0x40, 4, b"\0", valid=False)
+    c = dict(dsp_proto_version=3, layout_fp=0x0095B3D4, param_count=4, slot_count=3,
+             feature_bits=0x008045FF, max_rate_hz=48000, slot_bits_mask=3,
+             name="DFE module", core_version="0.4.0", fw_version="1.0.0")
+    add("caps", "CAPS", 0xC0, 4, caps_payload(c), fields=c)
+    add("caps_unknown_tag", "CAPS", 0xC0, 4, caps_payload(c) + tlv(0x3F, "x"),
+        fields=c, canonical=False)
+    n, core, fw = tlv(0x34, "M"), tlv(0x35, "1"), tlv(0x36, "1")
+    for key, tail in (("no_core_version", n + fw), ("empty_name", tlv(0x34, "") + core + fw),
+                      ("long_name", tlv(0x34, "N" * 32) + core + fw),
+                      ("repeated_fw_version", n + core + fw + fw),
+                      ("tlv_overrun", n + core + fw + b"\x3f\x09a")):
+        add("caps_" + key, "CAPS", 0xC0, 4, caps_payload(c, tail), valid=False)
+    add("caps_short", "CAPS", 0xC0, 4, caps_payload(c)[:17], valid=False)
+
+    q = dict(first_index=0, max_count=0)
+    req = struct.pack("<HH", 0, 0)
+    add("get_block_desc", "GET_BLOCK_DESC", 0x4F, 5, req, fields=q)
+    add("get_block_desc_short", "GET_BLOCK_DESC", 0x4F, 5, req[:3], valid=False)
+    add("get_block_desc_long", "GET_BLOCK_DESC", 0x4F, 5, req + b"\0", valid=False)
+
+    mono = dict(slot=0, flags=0x2F, name="mono", type_id="dfe.mono")
+    empty = dict(slot=1, flags=0x01, name="tone", type_id="dfe.eq")
+    last = dict(slot=2, flags=0x06, name="out", type_id="out")
+    d = dict(first_index=0, slots_left=0, layout_fp=0x0095B3D4, state_revision=7,
+             slots=[mono, empty, last])
+    body = b"".join(record(r) for r in d["slots"])
+    add("block_desc", "BLOCK_DESC", 0xCB, 5, block_header(d) + body, fields=d)
+    add("block_desc_none", "BLOCK_DESC", 0xCB, 5, block_header(dict(d, first_index=3, slots=[])),
+        fields=dict(d, first_index=3, slots=[]))
+    longest = dict(d, slots=[dict(slot=0, flags=0, name="n" * 31, type_id="t" * 31)])
+    add("block_desc_max_names", "BLOCK_DESC", 0xCB, 5,
+        block_header(longest) + record(longest["slots"][0]), fields=longest)
+    one = dict(d, slots=[mono], slots_left=2)
+    add("block_desc_record_tlv", "BLOCK_DESC", 0xCB, 5,
+        block_header(one) + record(mono, tlv(0x3F, "z")), fields=one, canonical=False)
+    add("block_desc_trailing", "BLOCK_DESC", 0xCB, 5,
+        block_header(one) + record(mono) + b"\x11\x22", fields=one, canonical=False)
+    for key, payload in (
+            ("short_header", block_header(one)[:13]),
+            ("count_too_big", block_header(one, count=2) + record(mono)),
+            ("empty_name", block_header(one) + record(dict(mono, name=""))),
+            ("long_type_id", block_header(one) + record(dict(mono, type_id="t" * 32))),
+            ("tlv_len_overrun", block_header(one) + record(mono)[:-1] + b"\x04"),
+            ("tlv_cut", block_header(one) + record(mono, b"\x3f\x05a"))):
+        add("block_desc_" + key, "BLOCK_DESC", 0xCB, 5, payload, valid=False)
+
+    s = dict(slot=0, enabled=0, layout_fp=0x0095B3D4)
+    sb = struct.pack("<HBI", 0, 0, 0x0095B3D4)
+    rev = struct.pack("<BBI", 0x3E, 4, 7)
+    add("set_block", "SET_BLOCK", 0x44, 6, sb, fields=s, flags=1)
+    add("set_block_expected_revision", "SET_BLOCK", 0x44, 6, sb + rev,
+        fields=dict(s, expected_revision=7), flags=1)
+    for key, payload in (("short", sb[:6]), ("enabled_2", struct.pack("<HBI", 0, 2, 0)),
+                         ("unknown_tag", sb + tlv(0x3F, "x")), ("revision_twice", sb + rev + rev),
+                         ("revision_size", sb + struct.pack("<BBH", 0x3E, 2, 7)),
+                         ("stray_byte", sb + b"\0")):
+        add("set_block_" + key, "SET_BLOCK", 0x44, 6, payload, valid=False, flags=1)
+
+    e = dict(slot=0, flags=0x2B, layout_fp=0x0095B3D4, state_revision=8, origin_session_id=1)
+    eb = struct.pack("<HBIII", 0, 0x2B, 0x0095B3D4, 8, 1)
+    add("block_event", "BLOCK_EVENT", 0xCD, 9, eb, fields=e)
+    add("block_event_longer", "BLOCK_EVENT", 0xCD, 9, eb + b"\0", fields=e, canonical=False)
+    add("block_event_short", "BLOCK_EVENT", 0xCD, 9, eb[:14], valid=False)
+    return out
+
+
+def flatten(value, prefix=""):
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield from flatten(v, prefix + k + ".")
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            yield from flatten(v, prefix + str(i) + ".")
+    else:
+        yield "%s=%s\n" % (prefix[:-1], value)
+
+
 def render_json(vs):
     return json.dumps({"protocol": "1.0", "vectors": vs}, indent=1, ensure_ascii=False) + "\n"
 
@@ -132,13 +243,13 @@ def render_header(vs):
          "    const uint8_t *payload;\n    size_t payload_len;\n"
          "    const uint8_t *frame;\n    size_t frame_len;\n"
          "    int valid, canonical;\n"
-         "    const char *fields; /* \"key=value\\n\" lines, sorted by key */\n"
+         "    const char *fields; /* \"key=value\\n\" lines, sorted bytewise */\n"
          "} vector;\n\n")
     rows = []
     for n, v in enumerate(vs):
         payload, wire = bytes.fromhex(v["payload"]), bytes.fromhex(v["frame"])
         s += c_bytes("p%d" % n, payload) + c_bytes("f%d" % n, wire)
-        text = "".join("%s=%s\n" % (k, v["fields"][k]) for k in sorted(v["fields"]))
+        text = "".join(sorted(flatten(v["fields"]), key=lambda s: s.encode("utf-8")))
         lit = "".join("\\%03o" % b for b in text.encode("utf-8"))
         rows.append('    { "%s", "%s", %d, %d, %d, p%d, %d, f%d, %d, %d, %d, "%s" },\n' % (
             v["name"], v["message"], v["type"], v["flags"], v["seq"], n, len(payload),
@@ -147,10 +258,13 @@ def render_header(vs):
 
 
 def main():
-    vs = vectors()
+    sets = {"handshake": handshake(), "blocks": blocks()}
+    vs = [v for group in sets.values() for v in group]
+    assert len({v["name"] for v in vs}) == len(vs)
     assert crc16(b"123456789") == 0x29B1
-    files = {ROOT / "vectors" / "handshake.json": render_json(vs),
-             ROOT / "tests" / "vectors_data.h": render_header(vs)}
+    files = {ROOT / "vectors" / (name + ".json"): render_json(group)
+             for name, group in sets.items()}
+    files[ROOT / "tests" / "vectors_data.h"] = render_header(vs)
     if "--check" in sys.argv:
         stale = [str(p) for p, text in files.items()
                  if not p.exists() or p.read_bytes() != text.encode("utf-8")]

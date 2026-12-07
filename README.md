@@ -11,10 +11,11 @@ specification text, code and test vectors.
 - `vectors/` - golden vectors (JSON), shared by every implementation
 - `tests/`, `tools/` - tests and the vector generator
 
-The codec covers PING, PONG, PROTOCOL_INFO and DEVICE_INFO so far.
+The codec covers PING, PONG, PROTOCOL_INFO, DEVICE_INFO, CAPS, BLOCK_DESC,
+SET_BLOCK and BLOCK_EVENT so far.
 
 ## Golden vectors
-Each entry of `vectors/handshake.json` has the full frame (`frame`), its payload
+Each entry of `vectors/*.json` has the full frame (`frame`), its payload
 (both hex), header fields and:
 - `valid` - `false`: the frame itself is correct, the payload must be rejected
 - `canonical` - `true`: encoding `fields` must give exactly these bytes

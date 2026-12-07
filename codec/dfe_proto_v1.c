@@ -475,3 +475,487 @@ int dfe_block_event_parse(const uint8_t *payload, size_t len, dfe_block_event *o
     out->origin_session_id = get_u32(payload + 11);
     return 1;
 }
+
+/* -------------------------------------------------------------- parameters */
+
+static void put_f32(uint8_t *p, float v)
+{
+    uint32_t bits;
+    memcpy(&bits, &v, sizeof(bits));
+    put_u32(p, bits);
+}
+
+static float get_f32(const uint8_t *p)
+{
+    uint32_t bits = get_u32(p);
+    float v;
+    memcpy(&v, &bits, sizeof(v));
+    return v;
+}
+
+static int is_finite_f32(const uint8_t *p)
+{
+    return (get_u32(p) & 0x7F800000u) != 0x7F800000u;
+}
+
+/* n (<= 16), then n x (len, text), nothing left over, 128 bytes at most. */
+static int enum_items_valid(const uint8_t *v, size_t len)
+{
+    size_t pos = 1;
+
+    if (v == NULL || len == 0u || len > 128u || v[0] > 16u) {
+        return 0;
+    }
+    for (unsigned i = 0; i < v[0]; i++) {
+        if (pos >= len || len - pos - 1u < v[pos]) {
+            return 0;
+        }
+        pos += 1u + (size_t)v[pos];
+    }
+    return pos == len;
+}
+
+int dfe_enum_item(dfe_str enum_items, unsigned i, dfe_str *out)
+{
+    const uint8_t *v = (const uint8_t *)enum_items.ptr;
+    size_t pos = 1;
+
+    if (out == NULL || !enum_items_valid(v, enum_items.len) || i >= v[0]) {
+        return 0;
+    }
+    while (i-- > 0u) {
+        pos += 1u + (size_t)v[pos];
+    }
+    out->len = v[pos];
+    out->ptr = (const char *)(v + pos + 1u);
+    return 1;
+}
+
+static int identity_valid(const dfe_identity *id)
+{
+    return id != NULL && id->name.len >= 1u && id->name.len <= caps_max[0] &&
+           id->core_version.len >= 1u && id->core_version.len <= caps_max[1] &&
+           id->fw_version.len >= 1u && id->fw_version.len <= caps_max[2];
+}
+
+int dfe_desc_begin(dfe_desc_writer *w, const dfe_desc_header *header,
+                   const dfe_identity *identity, uint8_t *out, size_t cap)
+{
+    size_t reserve = 0;
+
+    if (w == NULL || header == NULL || out == NULL) {
+        return 0;
+    }
+    if (header->first_index == 0u) {
+        if (!identity_valid(identity)) {
+            return 0;
+        }
+        reserve = 6u + (size_t)identity->name.len + identity->core_version.len +
+                  identity->fw_version.len;
+    }
+    if (cap < DFE_DESC_HEADER_SIZE + reserve) {
+        return 0;
+    }
+    put_u16(out, header->first_index);
+    put_u16(out + 2, 0);
+    put_u16(out + 4, header->params_left);
+    put_u32(out + 6, header->layout_fp);
+    w->buf = out;
+    w->cap = cap;
+    w->pos = DFE_DESC_HEADER_SIZE;
+    w->reserve = reserve;
+    w->identity = header->first_index == 0u ? identity : NULL;
+    return 1;
+}
+
+static int put_item(uint8_t *tail, size_t cap, size_t *pos, uint8_t tag,
+                    dfe_str s, size_t max_len)
+{
+    if (s.len == 0u) {
+        return 1;
+    }
+    return s.len <= max_len && dfe_proto_tlv_put(tail, cap, pos, tag, s.ptr, s.len);
+}
+
+int dfe_desc_add(dfe_desc_writer *w, const dfe_param_desc *p)
+{
+    uint8_t tail[255];
+    size_t n = 0;
+    uint8_t two[2];
+    uint8_t *o;
+    size_t need;
+
+    if (w == NULL || p == NULL || p->id.ptr == NULL ||
+        p->id.len == 0u || p->id.len > DFE_ID_MAX) {
+        return 0;
+    }
+    if (p->enum_items.len != 0u &&
+        !enum_items_valid((const uint8_t *)p->enum_items.ptr, p->enum_items.len)) {
+        return 0;
+    }
+    if (p->type == DFE_TYPE_ENUM && p->enum_items.len == 0u) {
+        return 0;
+    }
+    if (!put_item(tail, sizeof(tail), &n, DFE_TAG_DESC_ENUM_ITEMS, p->enum_items, 128u) ||
+        !put_item(tail, sizeof(tail), &n, DFE_TAG_DESC_GROUP, p->group, 39u) ||
+        !put_item(tail, sizeof(tail), &n, DFE_TAG_DESC_LABEL, p->label, 31u) ||
+        !put_item(tail, sizeof(tail), &n, DFE_TAG_DESC_UNIT, p->unit, 15u)) {
+        return 0;
+    }
+    if (p->has_ui_hint) {
+        two[0] = p->ui_widget;
+        two[1] = p->ui_flags;
+        if (!dfe_proto_tlv_put(tail, sizeof(tail), &n, DFE_TAG_DESC_UI_HINT, two, 2)) {
+            return 0;
+        }
+    }
+    if (p->has_precision) {
+        if (p->precision > 6u ||
+            !dfe_proto_tlv_put(tail, sizeof(tail), &n, DFE_TAG_DESC_PRECISION, &p->precision, 1)) {
+            return 0;
+        }
+    }
+    need = 29u + (size_t)p->id.len + 1u + n;
+    if (w->cap - w->reserve - w->pos < need) {
+        return 0;
+    }
+    o = w->buf + w->pos;
+    put_u16(o, p->index);
+    put_u16(o + 2, p->slot);
+    o[4] = p->type;
+    o[5] = p->scale;
+    o[6] = p->flags;
+    o[7] = 4; /* value_size */
+    put_f32(o + 8, p->min);
+    put_f32(o + 12, p->max);
+    put_f32(o + 16, p->def);
+    put_f32(o + 20, p->step);
+    put_f32(o + 24, p->smooth_ms);
+    o[28] = p->id.len;
+    memcpy(o + 29, p->id.ptr, p->id.len);
+    o[29 + p->id.len] = (uint8_t)n;
+    memcpy(o + 30 + p->id.len, tail, n);
+    w->pos += need;
+    put_u16(w->buf + 2, (uint16_t)(get_u16(w->buf + 2) + 1u));
+    return 1;
+}
+
+size_t dfe_desc_finish(dfe_desc_writer *w, uint16_t params_left)
+{
+    if (w == NULL) {
+        return 0;
+    }
+    put_u16(w->buf + 4, params_left);
+    if (w->identity != NULL) {
+        const dfe_identity *id = w->identity;
+        if (!dfe_proto_tlv_put(w->buf, w->cap, &w->pos, caps_tag[0], id->name.ptr, id->name.len) ||
+            !dfe_proto_tlv_put(w->buf, w->cap, &w->pos, caps_tag[1], id->core_version.ptr,
+                               id->core_version.len) ||
+            !dfe_proto_tlv_put(w->buf, w->cap, &w->pos, caps_tag[2], id->fw_version.ptr,
+                               id->fw_version.len)) {
+            return 0;
+        }
+        w->identity = NULL;
+    }
+    return w->pos;
+}
+
+/* Store a known item once, within its size. */
+static int take(dfe_str *field, const dfe_proto_tlv *item, size_t max_len)
+{
+    if (field->len != 0u || item->len == 0u || item->len > max_len) {
+        return 0;
+    }
+    field->ptr = (const char *)item->value;
+    field->len = item->len;
+    return 1;
+}
+
+int dfe_desc_next(const uint8_t *payload, size_t len, size_t *pos, dfe_param_desc *out)
+{
+    const uint8_t *o;
+    dfe_proto_tlv item;
+    size_t id_len;
+    size_t tail_len;
+    size_t tail_pos = 0;
+    int rc;
+
+    if (payload == NULL || pos == NULL || out == NULL || *pos > len || len - *pos < 30u) {
+        return 0;
+    }
+    o = payload + *pos;
+    id_len = o[28];
+    if (o[7] != 4u || id_len == 0u || id_len > DFE_ID_MAX || len - *pos < 30u + id_len) {
+        return 0;
+    }
+    tail_len = o[29 + id_len];
+    if (len - *pos - 30u - id_len < tail_len) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    out->index = get_u16(o);
+    out->slot = get_u16(o + 2);
+    out->type = o[4];
+    out->scale = o[5];
+    out->flags = o[6];
+    out->min = get_f32(o + 8);
+    out->max = get_f32(o + 12);
+    out->def = get_f32(o + 16);
+    out->step = get_f32(o + 20);
+    out->smooth_ms = get_f32(o + 24);
+    out->id.ptr = (const char *)(o + 29);
+    out->id.len = (uint8_t)id_len;
+    while ((rc = dfe_proto_tlv_next(o + 30 + id_len, tail_len, &tail_pos, &item)) == 1) {
+        int ok = 1;
+        switch (item.tag) {
+        case DFE_TAG_DESC_ENUM_ITEMS:
+            ok = take(&out->enum_items, &item, 128u) && enum_items_valid(item.value, item.len);
+            break;
+        case DFE_TAG_DESC_GROUP:
+            ok = take(&out->group, &item, 39u);
+            break;
+        case DFE_TAG_DESC_LABEL:
+            ok = take(&out->label, &item, 31u);
+            break;
+        case DFE_TAG_DESC_UNIT:
+            ok = take(&out->unit, &item, 15u);
+            break;
+        case DFE_TAG_DESC_UI_HINT:
+            ok = !out->has_ui_hint && item.len == 2u;
+            if (ok) {
+                out->has_ui_hint = 1;
+                out->ui_widget = item.value[0];
+                out->ui_flags = item.value[1];
+            }
+            break;
+        case DFE_TAG_DESC_PRECISION:
+            ok = !out->has_precision && item.len == 1u && item.value[0] <= 6u;
+            if (ok) {
+                out->has_precision = 1;
+                out->precision = item.value[0];
+            }
+            break;
+        default:
+            break;
+        }
+        if (!ok) {
+            return 0;
+        }
+    }
+    if (rc != 0 || (out->type == DFE_TYPE_ENUM && out->enum_items.len == 0u)) {
+        return 0;
+    }
+    *pos += 30u + id_len + tail_len;
+    return 1;
+}
+
+int dfe_desc_parse(const uint8_t *payload, size_t len, dfe_desc_header *out,
+                   dfe_identity *identity)
+{
+    dfe_param_desc param;
+    dfe_proto_tlv item;
+    size_t pos = DFE_DESC_HEADER_SIZE;
+    int rc;
+
+    if (payload == NULL || out == NULL || identity == NULL || len < DFE_DESC_HEADER_SIZE) {
+        return 0;
+    }
+    memset(identity, 0, sizeof(*identity));
+    out->first_index = get_u16(payload);
+    out->count = get_u16(payload + 2);
+    out->params_left = get_u16(payload + 4);
+    out->layout_fp = get_u32(payload + 6);
+    for (uint16_t i = 0; i < out->count; i++) {
+        if (!dfe_desc_next(payload, len, &pos, &param)) {
+            return 0;
+        }
+    }
+    if (out->first_index != 0u) {
+        return 1;
+    }
+    while ((rc = dfe_proto_tlv_next(payload, len, &pos, &item)) == 1) {
+        int ok = 1;
+        if (item.tag == caps_tag[0]) {
+            ok = take(&identity->name, &item, caps_max[0]);
+        } else if (item.tag == caps_tag[1]) {
+            ok = take(&identity->core_version, &item, caps_max[1]);
+        } else if (item.tag == caps_tag[2]) {
+            ok = take(&identity->fw_version, &item, caps_max[2]);
+        }
+        if (!ok) {
+            return 0;
+        }
+    }
+    return rc == 0 && identity_valid(identity);
+}
+
+size_t dfe_state_build(const dfe_state_header *header, const float *values,
+                       uint8_t *out, size_t cap)
+{
+    size_t len;
+
+    if (header == NULL || out == NULL || header->count > DFE_STATE_MAX_VALUES ||
+        (values == NULL && header->count != 0u)) {
+        return 0;
+    }
+    len = DFE_STATE_HEADER_SIZE + 4u * (size_t)header->count;
+    if (cap < len) {
+        return 0;
+    }
+    put_u16(out, header->first_index);
+    put_u16(out + 2, header->count);
+    put_u16(out + 4, header->params_left);
+    put_u32(out + 6, header->layout_fp);
+    put_u32(out + 10, header->state_revision);
+    for (unsigned i = 0; i < header->count; i++) {
+        put_f32(out + DFE_STATE_HEADER_SIZE + 4u * i, values[i]);
+    }
+    return len;
+}
+
+int dfe_state_parse(const uint8_t *payload, size_t len, dfe_state_header *out)
+{
+    if (payload == NULL || out == NULL || len < DFE_STATE_HEADER_SIZE) {
+        return 0;
+    }
+    out->first_index = get_u16(payload);
+    out->count = get_u16(payload + 2);
+    out->params_left = get_u16(payload + 4);
+    out->layout_fp = get_u32(payload + 6);
+    out->state_revision = get_u32(payload + 10);
+    return out->count <= DFE_STATE_MAX_VALUES &&
+           len - DFE_STATE_HEADER_SIZE >= 4u * (size_t)out->count;
+}
+
+float dfe_state_value(const uint8_t *payload, unsigned i)
+{
+    return get_f32(payload + DFE_STATE_HEADER_SIZE + 4u * i);
+}
+
+size_t dfe_set_param_build(const dfe_set_param *in, uint8_t *out, size_t cap)
+{
+    size_t pos;
+    uint8_t revision[4];
+
+    if (in == NULL || out == NULL || in->by_id > 1u) {
+        return 0;
+    }
+    if (in->by_id) {
+        if (in->id.ptr == NULL || in->id.len == 0u || in->id.len > DFE_ID_MAX ||
+            cap < 6u + (size_t)in->id.len) {
+            return 0;
+        }
+        out[1] = in->id.len;
+        memcpy(out + 2, in->id.ptr, in->id.len);
+        pos = 2u + (size_t)in->id.len;
+    } else {
+        if (cap < 11u) {
+            return 0;
+        }
+        put_u16(out + 1, in->index);
+        put_u32(out + 3, in->layout_fp);
+        pos = 7;
+    }
+    out[0] = in->by_id;
+    put_f32(out + pos, in->value);
+    if (!is_finite_f32(out + pos)) {
+        return 0;
+    }
+    pos += 4;
+    if (in->has_expected_revision) {
+        put_u32(revision, in->expected_revision);
+        if (!dfe_proto_tlv_put(out, cap, &pos, DFE_TAG_EXPECTED_REVISION, revision, 4)) {
+            return 0;
+        }
+    }
+    return pos;
+}
+
+int dfe_set_param_parse(const uint8_t *payload, size_t len, dfe_set_param *out)
+{
+    dfe_proto_tlv item;
+    size_t pos;
+    int rc;
+
+    if (payload == NULL || out == NULL || len < 2u || payload[0] > 1u) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    out->by_id = payload[0];
+    if (out->by_id) {
+        size_t n = payload[1];
+        if (n == 0u || n > DFE_ID_MAX || len < 6u + n) {
+            return 0;
+        }
+        out->id.ptr = (const char *)(payload + 2);
+        out->id.len = (uint8_t)n;
+        pos = 2u + n;
+    } else {
+        if (len < 11u) {
+            return 0;
+        }
+        out->index = get_u16(payload + 1);
+        out->layout_fp = get_u32(payload + 3);
+        pos = 7;
+    }
+    if (!is_finite_f32(payload + pos)) {
+        return 0;
+    }
+    out->value = get_f32(payload + pos);
+    pos += 4;
+    while ((rc = dfe_proto_tlv_next(payload, len, &pos, &item)) == 1) {
+        if (item.tag != DFE_TAG_EXPECTED_REVISION || item.len != 4u ||
+            out->has_expected_revision) {
+            return 0;
+        }
+        out->has_expected_revision = 1;
+        out->expected_revision = get_u32(item.value);
+    }
+    return rc == 0;
+}
+
+size_t dfe_param_event_build(const dfe_param_event *in, uint8_t *out, size_t cap)
+{
+    if (in == NULL || out == NULL || cap < DFE_PARAM_SIZE) {
+        return 0;
+    }
+    put_u16(out, in->index);
+    put_f32(out + 2, in->value);
+    put_u32(out + 6, in->layout_fp);
+    put_u32(out + 10, in->state_revision);
+    put_u32(out + 14, in->origin_session_id);
+    return DFE_PARAM_SIZE;
+}
+
+int dfe_param_event_parse(const uint8_t *payload, size_t len, dfe_param_event *out)
+{
+    if (payload == NULL || out == NULL || len < DFE_PARAM_SIZE) {
+        return 0;
+    }
+    out->index = get_u16(payload);
+    out->value = get_f32(payload + 2);
+    out->layout_fp = get_u32(payload + 6);
+    out->state_revision = get_u32(payload + 10);
+    out->origin_session_id = get_u32(payload + 14);
+    return 1;
+}
+
+/* ------------------------------------------------------------ fingerprints */
+
+uint32_t dfe_fp_add(uint32_t fp, const char *str, size_t len)
+{
+    for (size_t i = 0; str != NULL && i < len; i++) {
+        fp = (fp ^ (uint8_t)str[i]) * 0x01000193u;
+    }
+    return fp * 0x01000193u; /* the terminating zero byte */
+}
+
+int dfe_id_is_service(const char *id, size_t len)
+{
+    for (size_t i = 0; id != NULL && i + 1u < len; i++) {
+        if (id[i] == '.') {
+            return id[i + 1u] == '_';
+        }
+    }
+    return 0;
+}

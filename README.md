@@ -14,7 +14,8 @@ Copyright (c) 2026 Witaliy76.
 - `tests/`, `tools/` - tests and the vector generator
 
 The codec covers PING, PONG, PROTOCOL_INFO, DEVICE_INFO, CAPS, BLOCK_DESC,
-SET_BLOCK and BLOCK_EVENT so far.
+SET_BLOCK, BLOCK_EVENT, DESC, STATE, SET_PARAM, PARAM and the layout
+fingerprint so far.
 
 ## Golden vectors
 Each entry of `vectors/*.json` has the full frame (`frame`), its payload

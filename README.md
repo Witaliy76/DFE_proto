@@ -2,8 +2,10 @@
 Dsp for Esp protocol
 
 ## License
-MIT, see [LICENSE](LICENSE). Applies to everything in this repository:
-specification text, code and test vectors.
+- Specification text (`docs/`): CC BY 4.0, see [docs/LICENSE](docs/LICENSE).
+- Code and test vectors (everything else): MIT, see [LICENSE](LICENSE).
+
+Copyright (c) 2026 Witaliy76.
 
 ## Layout
 - `docs/PROTOCOL.md` - the specification

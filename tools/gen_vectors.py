@@ -214,6 +214,156 @@ def blocks():
     return out
 
 
+def f32(x):
+    return struct.pack("<f", x)
+
+
+ENUM_ITEMS, GROUP, LABEL, UNIT = 0x38, 0x39, 0x37, 0x3A
+
+
+def enum_value(items):
+    return bytes([len(items)]) + b"".join(short_str(t) for t in items)
+
+
+def raw_tlv(tag, value):
+    return struct.pack("<BB", tag, len(value)) + value
+
+
+def desc_tail(p):
+    out = b""
+    if "enum_items" in p:
+        out += raw_tlv(ENUM_ITEMS, enum_value(p["enum_items"]))
+    for key, tag in (("group", GROUP), ("label", LABEL), ("unit", UNIT)):
+        if key in p:
+            out += tlv(tag, p[key])
+    if "ui_widget" in p:
+        out += raw_tlv(0x3C, bytes([p["ui_widget"], p["ui_flags"]]))
+    if "precision" in p:
+        out += raw_tlv(0x3D, bytes([p["precision"]]))
+    return out
+
+
+def desc_record(p, tail=None, value_size=4):
+    tail = desc_tail(p) if tail is None else tail
+    return (struct.pack("<HHBBBB", p["index"], p["slot"], p["type"], p["scale"],
+                        p["flags"], value_size) +
+            b"".join(f32(p[k]) for k in ("min", "max", "def", "step", "smooth_ms")) +
+            short_str(p["id"]) + bytes([len(tail)]) + tail)
+
+
+IDENTITY = dict(name="DFE module", core_version="0.4.0", fw_version="1.0.0")
+
+
+def identity_tlv(i=IDENTITY):
+    return tlv(0x34, i["name"]) + tlv(0x35, i["core_version"]) + tlv(0x36, i["fw_version"])
+
+
+def desc_header(f, count=None):
+    return struct.pack("<HHHI", f["first_index"],
+                       len(f["params"]) if count is None else count,
+                       f["params_left"], f["layout_fp"])
+
+
+def desc(f):
+    out = desc_header(f) + b"".join(desc_record(p) for p in f["params"])
+    if f["first_index"] == 0:
+        out += identity_tlv(f["identity"])
+    return out
+
+
+def params():
+    out = []
+    add = make_adder(out)
+    fp = 0x0095B3D4
+
+    q = dict(first_index=0, max_count=0)
+    add("get_desc", "GET_DESC", 0x41, 10, struct.pack("<HH", 0, 0), fields=q)
+    add("get_state", "GET_STATE", 0x42, 11, struct.pack("<HH", 0, 0), fields=q)
+
+    mode = dict(index=0, slot=0, type=3, scale=0, flags=0, min=0.0, max=2.0, step=1.0,
+                smooth_ms=0.0, id="mono.mode", enum_items=["Off", "Mono", "Left"],
+                group="Mono", **{"def": 0.0})
+    gain = dict(index=1, slot=1, type=0, scale=0, flags=0x20, min=-12.0, max=12.0,
+                step=0.5, smooth_ms=20.0, id="tone.ls_gain", **{"def": 0.0})
+    full = dict(gain, label="Low shelf", unit="dB", group="Tone", ui_widget=1,
+                ui_flags=0, precision=1)
+    worst = dict(mode, id="tone." + "x" * 58, label="L" * 31, group="G" * 39,
+                 unit="U" * 15, enum_items=["a" * 6] * 15 + ["b" * 21], ui_widget=4,
+                 ui_flags=0, precision=6)
+    assert len(desc_record(worst)) == 321 and len(enum_value(worst["enum_items"])) == 128
+
+    first = dict(first_index=0, params_left=2, layout_fp=fp, params=[mode, gain],
+                 identity=IDENTITY)
+    later = dict(first_index=1, params_left=0, layout_fp=fp, params=[full])
+    add("desc_first", "DESC", 0xC1, 10, desc(first), fields=first)
+    add("desc_later_all_items", "DESC", 0xC1, 12, desc(later), fields=later)
+    big = dict(first, params=[worst], params_left=0)
+    add("desc_worst_record", "DESC", 0xC1, 10, desc(big), fields=big)
+    end = dict(first_index=4, params_left=0, layout_fp=fp, params=[])
+    add("desc_empty", "DESC", 0xC1, 12, desc(end), fields=end)
+    one = dict(later, params=[gain])
+    add("desc_unknown_tag", "DESC", 0xC1, 12,
+        desc_header(one) + desc_record(gain, tlv(0x3F, "x")), fields=one, canonical=False)
+
+    head = desc_header(one)
+    no_items = {k: v for k, v in mode.items() if k != "enum_items"}
+    one_first = dict(first, params=[gain])
+    for key, payload in (
+            ("short_header", head[:9]),
+            ("count_too_big", desc_header(one, count=2) + desc_record(gain)),
+            ("value_size", head + desc_record(gain, value_size=8)),
+            ("empty_id", head + desc_record(dict(gain, id=""))),
+            ("long_id", head + desc_record(dict(gain, id="i" * 64))),
+            ("tlv_len_overrun", head + desc_record(gain)[:-1] + b"\x05"),
+            ("tlv_cut", head + desc_record(gain, b"\x39\x05a")),
+            ("enum_without_items", head + desc_record(no_items)),
+            ("enum_items_cut", head + desc_record(mode, raw_tlv(ENUM_ITEMS, b"\x02\x01a"))),
+            ("enum_too_many", head + desc_record(mode, raw_tlv(ENUM_ITEMS, enum_value(["a"] * 17)))),
+            ("group_twice", head + desc_record(gain, tlv(GROUP, "a") * 2)),
+            ("long_label", head + desc_record(gain, tlv(LABEL, "L" * 32))),
+            ("precision_7", head + desc_record(gain, raw_tlv(0x3D, b"\x07"))),
+            ("no_identity", desc_header(one_first) + desc_record(gain))):
+        add("desc_" + key, "DESC", 0xC1, 12, payload, valid=False)
+
+    st = dict(first_index=0, params_left=0, layout_fp=fp, state_revision=7,
+              values=[1.0, -3.5, 0.0, 1.0])
+    sh = struct.pack("<HHHII", 0, 4, 0, fp, 7)
+    sp = sh + b"".join(f32(v) for v in st["values"])
+    add("state", "STATE", 0xC2, 11, sp, fields=st)
+    add("state_longer", "STATE", 0xC2, 11, sp + b"\0", fields=st, canonical=False)
+    many = dict(st, values=[0.25] * 126, params_left=3)
+    add("state_126", "STATE", 0xC2, 11,
+        struct.pack("<HHHII", 0, 126, 3, fp, 7) + f32(0.25) * 126, fields=many)
+    add("state_value_cut", "STATE", 0xC2, 11, sp[:-1], valid=False)
+    add("state_127", "STATE", 0xC2, 11,
+        struct.pack("<HHHII", 0, 127, 0, fp, 7) + bytes(4), valid=False)
+
+    rev = struct.pack("<BBI", 0x3E, 4, 7)
+    by_index = struct.pack("<BHI", 0, 1, fp) + f32(-3.5)
+    by_id = b"\x01" + short_str("tone.ls_gain") + f32(-3.5)
+    fi = dict(by_id=0, index=1, layout_fp=fp, value=-3.5)
+    fd = dict(by_id=1, id="tone.ls_gain", value=-3.5)
+    add("set_param_index", "SET_PARAM", 0x43, 13, by_index, fields=fi, flags=1)
+    add("set_param_id", "SET_PARAM", 0x43, 14, by_id, fields=fd, flags=1)
+    add("set_param_index_revision", "SET_PARAM", 0x43, 15, by_index + rev,
+        fields=dict(fi, expected_revision=7), flags=1)
+    for key, payload in (
+            ("unknown_form", b"\x02" + by_index[1:]), ("short", by_index[:-1]),
+            ("nan", by_index[:-4] + bytes.fromhex("0000c07f")),
+            ("inf", by_id[:-4] + bytes.fromhex("000080ff")),
+            ("empty_id", b"\x01\x00" + f32(1.0)), ("id_cut", by_id[:-6]),
+            ("unknown_tag", by_index + tlv(0x3F, "x")), ("stray_byte", by_id + b"\0"),
+            ("revision_twice", by_id + rev + rev)):
+        add("set_param_" + key, "SET_PARAM", 0x43, 16, payload, valid=False, flags=1)
+
+    ev = dict(index=1, value=-3.5, layout_fp=fp, state_revision=8, origin_session_id=1)
+    evb = struct.pack("<H", 1) + f32(-3.5) + struct.pack("<III", fp, 8, 1)
+    add("param", "PARAM", 0xC3, 20, evb, fields=ev)
+    add("param_longer", "PARAM", 0xC3, 20, evb + b"\0", fields=ev, canonical=False)
+    add("param_short", "PARAM", 0xC3, 20, evb[:-1], valid=False)
+    return out
+
+
 def flatten(value, prefix=""):
     if isinstance(value, dict):
         for k, v in value.items():
@@ -222,6 +372,8 @@ def flatten(value, prefix=""):
         for i, v in enumerate(value):
             yield from flatten(v, prefix + str(i) + ".")
     else:
+        if isinstance(value, float):
+            value = "%.9g" % value
         yield "%s=%s\n" % (prefix[:-1], value)
 
 
@@ -258,7 +410,7 @@ def render_header(vs):
 
 
 def main():
-    sets = {"handshake": handshake(), "blocks": blocks()}
+    sets = {"handshake": handshake(), "blocks": blocks(), "params": params()}
     vs = [v for group in sets.values() for v in group]
     assert len({v["name"] for v in vs}) == len(vs)
     assert crc16(b"123456789") == 0x29B1

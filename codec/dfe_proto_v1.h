@@ -3,7 +3,8 @@
  *
  * dfe_proto_v1.h - message payloads of DFE protocol v1.0 (docs/PROTOCOL.md).
  * Covered so far: PING, PONG, PROTOCOL_INFO, DEVICE_INFO, CAPS, BLOCK_DESC,
- * SET_BLOCK, BLOCK_EVENT and their requests.
+ * SET_BLOCK, BLOCK_EVENT, DESC, STATE, SET_PARAM, PARAM, their requests and the
+ * layout fingerprint. Floats are IEEE 754 binary32.
  *
  * Plain C99: no heap, no globals. Builders and parsers work on payloads; the
  * frame envelope is in dfe_proto.h.
@@ -202,6 +203,142 @@ typedef struct {
 
 size_t dfe_block_event_build(const dfe_block_event *in, uint8_t *out, size_t cap);
 int dfe_block_event_parse(const uint8_t *payload, size_t len, dfe_block_event *out);
+
+/* ---------------------------------------------------------- parameters */
+
+#define DFE_MSG_GET_DESC 0x41u  /* dfe_range_request */
+#define DFE_MSG_GET_STATE 0x42u /* dfe_range_request */
+#define DFE_MSG_SET_PARAM 0x43u
+#define DFE_MSG_DESC 0xC1u
+#define DFE_MSG_STATE 0xC2u
+#define DFE_MSG_PARAM 0xC3u
+
+#define DFE_DESC_HEADER_SIZE 10u
+#define DFE_STATE_HEADER_SIZE 14u
+#define DFE_STATE_MAX_VALUES 126u
+#define DFE_PARAM_SIZE 18u
+#define DFE_ID_MAX 63u
+
+enum { DFE_TYPE_FLOAT = 0, DFE_TYPE_INT = 1, DFE_TYPE_BOOL = 2, DFE_TYPE_ENUM = 3 };
+
+#define DFE_PARAM_ADVANCED 0x01u
+#define DFE_PARAM_READ_ONLY 0x02u
+#define DFE_PARAM_REQUIRES_RESTART 0x04u
+#define DFE_PARAM_HIDDEN 0x08u
+#define DFE_PARAM_VOLATILE 0x10u
+#define DFE_PARAM_AUTO_CAPABLE 0x20u
+
+#define DFE_TAG_DESC_LABEL 0x37u
+#define DFE_TAG_DESC_ENUM_ITEMS 0x38u
+#define DFE_TAG_DESC_GROUP 0x39u
+#define DFE_TAG_DESC_UNIT 0x3Au
+#define DFE_TAG_DESC_UI_HINT 0x3Cu
+#define DFE_TAG_DESC_PRECISION 0x3Du
+
+typedef struct {
+    uint16_t first_index;
+    uint16_t count;
+    uint16_t params_left;
+    uint32_t layout_fp;
+} dfe_desc_header;
+
+typedef struct {
+    uint16_t index;
+    uint16_t slot;
+    uint8_t type;
+    uint8_t scale; /* 0 linear, 1 logarithmic */
+    uint8_t flags;
+    float min, max, def, step, smooth_ms;
+    dfe_str id; /* 1..63 */
+    /* optional items; len 0 / has_* 0 means absent */
+    dfe_str enum_items; /* raw value: n, then n x (len, text); see dfe_enum_item */
+    dfe_str group;      /* ..39 */
+    dfe_str label;      /* ..31 */
+    dfe_str unit;       /* ..15 */
+    uint8_t has_ui_hint, ui_widget, ui_flags;
+    uint8_t has_precision, precision;
+} dfe_param_desc;
+
+/* Identity strings, repeated after the records of the first DESC answer. */
+typedef struct {
+    dfe_str name;
+    dfe_str core_version;
+    dfe_str fw_version;
+} dfe_identity;
+
+/* Module side: begin(), add() for each record, then finish(). add() returns 0
+   and changes nothing when the record is invalid or does not fit (room for the
+   identity is kept). `identity` is required when first_index is 0. */
+typedef struct {
+    uint8_t *buf;
+    size_t cap;
+    size_t pos;
+    size_t reserve;
+    const dfe_identity *identity;
+} dfe_desc_writer;
+
+int dfe_desc_begin(dfe_desc_writer *w, const dfe_desc_header *header,
+                   const dfe_identity *identity, uint8_t *out, size_t cap);
+int dfe_desc_add(dfe_desc_writer *w, const dfe_param_desc *param);
+size_t dfe_desc_finish(dfe_desc_writer *w, uint16_t params_left);
+
+/* Host side: parse() validates the whole payload; `identity` is filled when
+   first_index is 0 and cleared otherwise. Then call next() `count` times,
+   starting with *pos = DFE_DESC_HEADER_SIZE. */
+int dfe_desc_parse(const uint8_t *payload, size_t len, dfe_desc_header *out,
+                   dfe_identity *identity);
+int dfe_desc_next(const uint8_t *payload, size_t len, size_t *pos, dfe_param_desc *out);
+
+/* Item `i` of an ENUM_ITEMS value; 0 when there is no such item. */
+int dfe_enum_item(dfe_str enum_items, unsigned i, dfe_str *out);
+
+typedef struct {
+    uint16_t first_index;
+    uint16_t count;
+    uint16_t params_left;
+    uint32_t layout_fp;
+    uint32_t state_revision;
+} dfe_state_header;
+
+size_t dfe_state_build(const dfe_state_header *header, const float *values,
+                       uint8_t *out, size_t cap);
+int dfe_state_parse(const uint8_t *payload, size_t len, dfe_state_header *out);
+/* Value `i` of a payload accepted by dfe_state_parse(), i < count. */
+float dfe_state_value(const uint8_t *payload, unsigned i);
+
+typedef struct {
+    uint8_t by_id; /* 0: index + layout_fp, 1: id */
+    uint16_t index;
+    uint32_t layout_fp;
+    dfe_str id;
+    float value;
+    uint8_t has_expected_revision;
+    uint32_t expected_revision;
+} dfe_set_param;
+
+size_t dfe_set_param_build(const dfe_set_param *in, uint8_t *out, size_t cap);
+/* Module side: strict, NaN and Inf included (0 means answer BAD_ARG). */
+int dfe_set_param_parse(const uint8_t *payload, size_t len, dfe_set_param *out);
+
+typedef struct {
+    uint16_t index;
+    float value;
+    uint32_t layout_fp;
+    uint32_t state_revision;
+    uint32_t origin_session_id;
+} dfe_param_event;
+
+size_t dfe_param_event_build(const dfe_param_event *in, uint8_t *out, size_t cap);
+int dfe_param_event_parse(const uint8_t *payload, size_t len, dfe_param_event *out);
+
+/* ------------------------------------------------- fingerprints (FNV-1a 32) */
+
+/* Start with DFE_FP_INIT; add every name or id in order. The zero byte that
+   follows each string is added by the function. */
+#define DFE_FP_INIT 0x811C9DC5u
+uint32_t dfe_fp_add(uint32_t fp, const char *str, size_t len);
+/* Service parameter: the part after the first dot starts with '_'. */
+int dfe_id_is_service(const char *id, size_t len);
 
 #ifdef __cplusplus
 } /* extern "C" */

@@ -7,6 +7,7 @@ data for the C test).  --check verifies that all files are up to date.
 """
 import json
 import struct
+import zlib
 import sys
 from pathlib import Path
 
@@ -610,6 +611,108 @@ def control():
     return out
 
 
+def presets():
+    out = []
+    add = make_adder(out)
+    rev = struct.pack("<BBI", 0x3E, 4, 7)
+    pid = bytes(range(0x10, 0x20))
+    pid2 = bytes(range(0x20, 0x30))
+    hid = pid.hex()
+
+    def good(name, message, mtype, payload, fields, flags=0, canonical=True):
+        add(name, message, mtype, 41, payload, fields=fields, flags=flags, canonical=canonical)
+
+    def bad(name, message, mtype, payload):
+        add(name, message, mtype, 41, payload, valid=False)
+
+    # content (not a message: the vector's payload is the raw content)
+    def record(kind, data):
+        return struct.pack("<BH", kind, len(data)) + data
+
+    block = record(1, short_str("tone") + b"\x01")
+    param = record(2, short_str("tone.ls_gain") + f32(3.5))
+    auto = record(3, short_str("tone.hs_gain"))
+    coord = record(4, b"\x01")
+    content = block + param + auto + coord
+    records = [dict(type=1, name="tone", on=1), dict(type=2, name="tone.ls_gain", value=3.5),
+               dict(type=3, name="tone.hs_gain"), dict(type=4, on=1)]
+
+    def raw(name, payload, valid=True, fields=None, canonical=True):
+        add(name, "PRESET_CONTENT", 0, 0, payload, valid=valid, fields=fields, canonical=canonical)
+
+    raw("content", content, fields=dict(records=records))
+    raw("content_empty", b"", fields={})
+    raw("content_unknown_record", record(9, b"xyz") + coord,
+        fields=dict(records=records[3:]), canonical=False)
+    raw("content_header_cut", content + b"\x01\x00", valid=False)
+    raw("content_record_cut", content[:-1], valid=False)
+    raw("content_block_enabled_2", record(1, short_str("tone") + b"\x02"), valid=False)
+    raw("content_block_long_name", record(1, short_str("n" * 32) + b"\x01"), valid=False)
+    raw("content_param_nan", record(2, short_str("a.b") + struct.pack("<I", 0x7FC00000)), valid=False)
+    raw("content_param_extra", record(2, short_str("a.b") + f32(1.0) + b"\0"), valid=False)
+    raw("content_empty_id", record(3, short_str("")), valid=False)
+    raw("content_coord_size", record(4, b"\x01\x00"), valid=False)
+
+    # transfer
+    crc = zlib.crc32(content)
+    bp = pid + struct.pack("<HII", 1, len(content), crc) + short_str("Evening")
+    good("preset_begin", "PRESET_BEGIN", 0x45, bp,
+         dict(preset_id=hid, format_version=1, total_size=len(content), crc32=crc, name="Evening"),
+         flags=1)
+    bad("preset_begin_format_2", "PRESET_BEGIN", 0x45,
+        pid + struct.pack("<HII", 2, 1, 0) + short_str("a"))
+    bad("preset_begin_no_name", "PRESET_BEGIN", 0x45,
+        pid + struct.pack("<HII", 1, 1, 0) + short_str(""))
+    bad("preset_begin_long_name", "PRESET_BEGIN", 0x45,
+        pid + struct.pack("<HII", 1, 1, 0) + short_str("n" * 32))
+    bad("preset_begin_extra", "PRESET_BEGIN", 0x45, bp + b"\0")
+    tp = struct.pack("<IH", 3, 510)
+    good("preset_transfer", "PRESET_TRANSFER", 0xD8, tp, dict(transfer_id=3, max_chunk=510))
+    bad("preset_transfer_zero", "PRESET_TRANSFER", 0xD8, struct.pack("<IH", 3, 0))
+    bad("preset_transfer_511", "PRESET_TRANSFER", 0xD8, struct.pack("<IH", 3, 511))
+    cp = struct.pack("<IIH", 3, 0, 4) + b"abcd"
+    good("preset_chunk", "PRESET_CHUNK", 0x46, cp,
+         dict(transfer_id=3, offset=0, data=b"abcd".hex()), flags=1)
+    bad("preset_chunk_empty", "PRESET_CHUNK", 0x46, struct.pack("<IIH", 3, 0, 0))
+    bad("preset_chunk_cut", "PRESET_CHUNK", 0x46, cp[:-1])
+    bad("preset_chunk_extra", "PRESET_CHUNK", 0x46, cp + b"\0")
+    good("preset_commit", "PRESET_COMMIT", 0x47, struct.pack("<II", 3, 0xCBF43926),
+         dict(transfer_id=3, crc32=0xCBF43926), flags=1)
+    bad("preset_commit_short", "PRESET_COMMIT", 0x47, struct.pack("<I", 3))
+
+    # list
+    good("preset_list_get", "PRESET_LIST_GET", 0x55, struct.pack("<HH", 0, 0),
+         dict(first_index=0, max_count=0))
+    head = struct.pack("<HHHIH", 0, 2, 0, 4096, 16)
+    entries = pid + short_str("Evening") + pid2 + short_str("Night")
+    lf = dict(first_index=0, left=0, max_size=4096, max_presets=16,
+              presets=[dict(preset_id=hid, name="Evening"), dict(preset_id=pid2.hex(), name="Night")])
+    good("preset_list", "PRESET_LIST", 0xD3, head + entries, lf)
+    good("preset_list_empty", "PRESET_LIST", 0xD3, struct.pack("<HHHIH", 0, 0, 0, 4096, 16),
+         dict(lf, presets=[]))
+    bad("preset_list_count_too_big", "PRESET_LIST", 0xD3, head + pid + short_str("a"))
+    bad("preset_list_no_name", "PRESET_LIST", 0xD3,
+        struct.pack("<HHHIH", 0, 1, 0, 4096, 16) + pid + short_str("") + b"\0")
+
+    # read, apply, delete
+    good("preset_get", "PRESET_GET", 0x5D, pid + struct.pack("<I", 16),
+         dict(preset_id=hid, offset=16))
+    bad("preset_get_short", "PRESET_GET", 0x5D, pid)
+    dp = pid + struct.pack("<II", 10, 6) + b"wxyz"
+    good("preset_data", "PRESET_DATA", 0xD9, dp,
+         dict(preset_id=hid, total_size=10, offset=6, data=b"wxyz".hex()))
+    bad("preset_data_beyond_total", "PRESET_DATA", 0xD9, pid + struct.pack("<II", 9, 6) + b"wxyz")
+    bad("preset_data_offset_beyond", "PRESET_DATA", 0xD9, pid + struct.pack("<II", 5, 6))
+    good("preset_apply", "PRESET_APPLY", 0x56, pid, dict(preset_id=hid), flags=1)
+    good("preset_apply_revision", "PRESET_APPLY", 0x56, pid + rev,
+         dict(preset_id=hid, expected_revision=7), flags=1)
+    bad("preset_apply_short", "PRESET_APPLY", 0x56, pid[:-1])
+    bad("preset_apply_unknown_tag", "PRESET_APPLY", 0x56, pid + tlv(0x30, "x"))
+    good("preset_delete", "PRESET_DELETE", 0x57, pid, dict(preset_id=hid), flags=1)
+    bad("preset_delete_extra", "PRESET_DELETE", 0x57, pid + b"\0")
+    return out
+
+
 def flatten(value, prefix=""):
     if isinstance(value, dict):
         for k, v in value.items():
@@ -656,7 +759,7 @@ def render_header(vs):
 
 
 def main():
-    sets = {"handshake": handshake(), "blocks": blocks(), "params": params(), "live": live(), "control": control()}
+    sets = {"handshake": handshake(), "blocks": blocks(), "params": params(), "live": live(), "control": control(), "presets": presets()}
     vs = [v for group in sets.values() for v in group]
     assert len({v["name"] for v in vs}) == len(vs)
     assert crc16(b"123456789") == 0x29B1

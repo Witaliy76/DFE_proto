@@ -2070,3 +2070,438 @@ int dfe_format_parse(const uint8_t *payload, size_t len, dfe_format *out)
     out->state = payload[5];
     return 1;
 }
+
+/* ---------------------------------------------------------- module presets */
+
+size_t dfe_preset_begin_build(const dfe_preset_begin *in, uint8_t *out, size_t cap)
+{
+    size_t len;
+
+    if (in == NULL || out == NULL || in->preset_id == NULL ||
+        in->format_version != DFE_PRESET_FORMAT || in->name.ptr == NULL ||
+        in->name.len < 1u || in->name.len > DFE_NAME_MAX) {
+        return 0;
+    }
+    len = 27u + (size_t)in->name.len;
+    if (cap < len) {
+        return 0;
+    }
+    memcpy(out, in->preset_id, 16);
+    put_u16(out + 16, in->format_version);
+    put_u32(out + 18, in->total_size);
+    put_u32(out + 22, in->crc32);
+    out[26] = in->name.len;
+    memcpy(out + 27, in->name.ptr, in->name.len);
+    return len;
+}
+
+int dfe_preset_begin_parse(const uint8_t *payload, size_t len, dfe_preset_begin *out)
+{
+    if (payload == NULL || out == NULL || len < 28u ||
+        get_u16(payload + 16) != DFE_PRESET_FORMAT ||
+        payload[26] < 1u || payload[26] > DFE_NAME_MAX || len != 27u + (size_t)payload[26]) {
+        return 0;
+    }
+    out->preset_id = payload;
+    out->format_version = get_u16(payload + 16);
+    out->total_size = get_u32(payload + 18);
+    out->crc32 = get_u32(payload + 22);
+    out->name.ptr = (const char *)(payload + 27);
+    out->name.len = payload[26];
+    return 1;
+}
+
+size_t dfe_preset_transfer_build(const dfe_preset_transfer *in, uint8_t *out, size_t cap)
+{
+    if (in == NULL || out == NULL || cap < 6u) {
+        return 0;
+    }
+    put_u32(out, in->transfer_id);
+    put_u16(out + 4, in->max_chunk);
+    return 6;
+}
+
+int dfe_preset_transfer_parse(const uint8_t *payload, size_t len, dfe_preset_transfer *out)
+{
+    if (payload == NULL || out == NULL || len < 6u) {
+        return 0;
+    }
+    out->transfer_id = get_u32(payload);
+    out->max_chunk = get_u16(payload + 4);
+    return out->max_chunk >= 1u && out->max_chunk <= DFE_PRESET_CHUNK_MAX;
+}
+
+size_t dfe_preset_chunk_build(const dfe_preset_chunk *in, uint8_t *out, size_t cap)
+{
+    size_t len;
+
+    if (in == NULL || out == NULL || in->data == NULL ||
+        in->len < 1u || in->len > DFE_PRESET_CHUNK_MAX) {
+        return 0;
+    }
+    len = 10u + (size_t)in->len;
+    if (cap < len) {
+        return 0;
+    }
+    put_u32(out, in->transfer_id);
+    put_u32(out + 4, in->offset);
+    put_u16(out + 8, in->len);
+    memcpy(out + 10, in->data, in->len);
+    return len;
+}
+
+int dfe_preset_chunk_parse(const uint8_t *payload, size_t len, dfe_preset_chunk *out)
+{
+    if (payload == NULL || out == NULL || len < 11u) {
+        return 0;
+    }
+    out->transfer_id = get_u32(payload);
+    out->offset = get_u32(payload + 4);
+    out->len = get_u16(payload + 8);
+    out->data = payload + 10;
+    return out->len >= 1u && out->len <= DFE_PRESET_CHUNK_MAX && len == 10u + (size_t)out->len;
+}
+
+size_t dfe_preset_commit_build(const dfe_preset_commit *in, uint8_t *out, size_t cap)
+{
+    if (in == NULL || out == NULL || cap < 8u) {
+        return 0;
+    }
+    put_u32(out, in->transfer_id);
+    put_u32(out + 4, in->crc32);
+    return 8;
+}
+
+int dfe_preset_commit_parse(const uint8_t *payload, size_t len, dfe_preset_commit *out)
+{
+    if (payload == NULL || out == NULL || len != 8u) {
+        return 0;
+    }
+    out->transfer_id = get_u32(payload);
+    out->crc32 = get_u32(payload + 4);
+    return 1;
+}
+
+size_t dfe_preset_get_build(const dfe_preset_get *in, uint8_t *out, size_t cap)
+{
+    if (in == NULL || out == NULL || in->preset_id == NULL || cap < 20u) {
+        return 0;
+    }
+    memcpy(out, in->preset_id, 16);
+    put_u32(out + 16, in->offset);
+    return 20;
+}
+
+int dfe_preset_get_parse(const uint8_t *payload, size_t len, dfe_preset_get *out)
+{
+    if (payload == NULL || out == NULL || len != 20u) {
+        return 0;
+    }
+    out->preset_id = payload;
+    out->offset = get_u32(payload + 16);
+    return 1;
+}
+
+size_t dfe_preset_data_build(const dfe_preset_data *in, uint8_t *out, size_t cap)
+{
+    size_t len;
+
+    if (in == NULL || out == NULL || in->preset_id == NULL || (in->data == NULL && in->len != 0u) ||
+        in->offset > in->total_size || in->total_size - in->offset < in->len) {
+        return 0;
+    }
+    len = DFE_PRESET_DATA_HEADER_SIZE + (size_t)in->len;
+    if (len > cap || len > DFE_PROTO_MAX_PAYLOAD) {
+        return 0;
+    }
+    memcpy(out, in->preset_id, 16);
+    put_u32(out + 16, in->total_size);
+    put_u32(out + 20, in->offset);
+    if (in->len != 0u) {
+        memcpy(out + 24, in->data, in->len);
+    }
+    return len;
+}
+
+int dfe_preset_data_parse(const uint8_t *payload, size_t len, dfe_preset_data *out)
+{
+    size_t n;
+
+    if (payload == NULL || out == NULL || len < DFE_PRESET_DATA_HEADER_SIZE ||
+        len > DFE_PROTO_MAX_PAYLOAD) {
+        return 0;
+    }
+    n = len - DFE_PRESET_DATA_HEADER_SIZE;
+    out->preset_id = payload;
+    out->total_size = get_u32(payload + 16);
+    out->offset = get_u32(payload + 20);
+    out->len = (uint16_t)n;
+    out->data = payload + DFE_PRESET_DATA_HEADER_SIZE;
+    return out->offset <= out->total_size && out->total_size - out->offset >= n;
+}
+
+size_t dfe_preset_apply_build(const dfe_preset_apply *in, uint8_t *out, size_t cap)
+{
+    size_t pos = 16;
+
+    if (in == NULL || out == NULL || in->preset_id == NULL || cap < pos) {
+        return 0;
+    }
+    memcpy(out, in->preset_id, 16);
+    if (!put_revision_tail(out, cap, &pos, in->has_expected_revision, in->expected_revision)) {
+        return 0;
+    }
+    return pos;
+}
+
+int dfe_preset_apply_parse(const uint8_t *payload, size_t len, dfe_preset_apply *out)
+{
+    if (payload == NULL || out == NULL || len < 16u) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    out->preset_id = payload;
+    return get_revision_tail(payload, len, 16, &out->has_expected_revision, &out->expected_revision);
+}
+
+size_t dfe_preset_delete_build(const uint8_t *preset_id, uint8_t *out, size_t cap)
+{
+    if (preset_id == NULL || out == NULL || cap < 16u) {
+        return 0;
+    }
+    memcpy(out, preset_id, 16);
+    return 16;
+}
+
+int dfe_preset_delete_parse(const uint8_t *payload, size_t len, const uint8_t **preset_id)
+{
+    if (payload == NULL || preset_id == NULL || len != 16u) {
+        return 0;
+    }
+    *preset_id = payload;
+    return 1;
+}
+
+size_t dfe_preset_list_begin(const dfe_preset_list_header *header, uint8_t *out, size_t cap)
+{
+    if (header == NULL || out == NULL || cap < DFE_PRESET_LIST_HEADER_SIZE) {
+        return 0;
+    }
+    put_u16(out, header->first_index);
+    put_u16(out + 2, 0);
+    put_u16(out + 4, header->left);
+    put_u32(out + 6, header->max_size);
+    put_u16(out + 10, header->max_presets);
+    return DFE_PRESET_LIST_HEADER_SIZE;
+}
+
+int dfe_preset_list_add(const dfe_preset_entry *e, uint8_t *out, size_t cap, size_t *pos)
+{
+    size_t need;
+
+    if (e == NULL || out == NULL || pos == NULL || e->preset_id == NULL || e->name.ptr == NULL ||
+        e->name.len < 1u || e->name.len > DFE_NAME_MAX) {
+        return 0;
+    }
+    need = 17u + (size_t)e->name.len;
+    if (*pos > cap || cap - *pos < need) {
+        return 0;
+    }
+    memcpy(out + *pos, e->preset_id, 16);
+    out[*pos + 16] = e->name.len;
+    memcpy(out + *pos + 17, e->name.ptr, e->name.len);
+    put_u16(out + 2, (uint16_t)(get_u16(out + 2) + 1u));
+    *pos += need;
+    return 1;
+}
+
+void dfe_preset_list_set_left(uint8_t *out, uint16_t left)
+{
+    if (out != NULL) {
+        put_u16(out + 4, left);
+    }
+}
+
+int dfe_preset_list_next(const uint8_t *payload, size_t len, size_t *pos, dfe_preset_entry *out)
+{
+    const uint8_t *o;
+
+    if (payload == NULL || pos == NULL || out == NULL || *pos > len || len - *pos < 18u) {
+        return 0;
+    }
+    o = payload + *pos;
+    if (o[16] < 1u || o[16] > DFE_NAME_MAX || len - *pos < 17u + (size_t)o[16]) {
+        return 0;
+    }
+    out->preset_id = o;
+    out->name.ptr = (const char *)(o + 17);
+    out->name.len = o[16];
+    *pos += 17u + (size_t)o[16];
+    return 1;
+}
+
+int dfe_preset_list_parse(const uint8_t *payload, size_t len, dfe_preset_list_header *out)
+{
+    dfe_preset_entry entry;
+    size_t pos = DFE_PRESET_LIST_HEADER_SIZE;
+
+    if (payload == NULL || out == NULL || len < DFE_PRESET_LIST_HEADER_SIZE) {
+        return 0;
+    }
+    out->first_index = get_u16(payload);
+    out->count = get_u16(payload + 2);
+    out->left = get_u16(payload + 4);
+    out->max_size = get_u32(payload + 6);
+    out->max_presets = get_u16(payload + 10);
+    for (uint16_t i = 0; i < out->count; i++) {
+        if (!dfe_preset_list_next(payload, len, &pos, &entry)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* ---------------------------------------------------------- preset content */
+
+int dfe_preset_record_add(const dfe_preset_record *r, uint8_t *out, size_t cap, size_t *pos)
+{
+    size_t data;
+    uint8_t *o;
+
+    if (r == NULL || out == NULL || pos == NULL) {
+        return 0;
+    }
+    if (r->type == DFE_PRESET_COORD) {
+        if (r->on > 1u) {
+            return 0;
+        }
+        data = 1;
+    } else {
+        size_t max = r->type == DFE_PRESET_BLOCK ? DFE_NAME_MAX : DFE_ID_MAX;
+        if (r->type < DFE_PRESET_BLOCK || r->type > DFE_PRESET_AUTO || r->name.ptr == NULL ||
+            r->name.len < 1u || r->name.len > max) {
+            return 0;
+        }
+        data = 1u + (size_t)r->name.len;
+        if (r->type == DFE_PRESET_BLOCK) {
+            if (r->on > 1u) {
+                return 0;
+            }
+            data += 1;
+        } else if (r->type == DFE_PRESET_PARAM) {
+            uint8_t raw[4];
+            put_f32(raw, r->value);
+            if (!is_finite_f32(raw)) {
+                return 0;
+            }
+            data += 4;
+        }
+    }
+    if (*pos > cap || cap - *pos < 3u + data) {
+        return 0;
+    }
+    o = out + *pos;
+    o[0] = r->type;
+    put_u16(o + 1, (uint16_t)data);
+    o += 3;
+    if (r->type == DFE_PRESET_COORD) {
+        o[0] = r->on;
+    } else {
+        o[0] = r->name.len;
+        memcpy(o + 1, r->name.ptr, r->name.len);
+        if (r->type == DFE_PRESET_BLOCK) {
+            o[1 + r->name.len] = r->on;
+        } else if (r->type == DFE_PRESET_PARAM) {
+            put_f32(o + 1 + r->name.len, r->value);
+        }
+    }
+    *pos += 3u + data;
+    return 1;
+}
+
+int dfe_preset_record_next(const uint8_t *content, size_t len, size_t *pos, dfe_preset_record *out)
+{
+    if (pos == NULL || out == NULL || (content == NULL && len != 0u) || *pos > len) {
+        return -1;
+    }
+    while (*pos < len) {
+        const uint8_t *d;
+        size_t n;
+        size_t name_len;
+        size_t tail;
+        uint8_t type;
+
+        if (len - *pos < 3u) {
+            return -1;
+        }
+        type = content[*pos];
+        n = get_u16(content + *pos + 1);
+        if (len - *pos - 3u < n) {
+            return -1;
+        }
+        d = content + *pos + 3;
+        *pos += 3u + n;
+        if (type < DFE_PRESET_BLOCK || type > DFE_PRESET_COORD) {
+            continue;
+        }
+        memset(out, 0, sizeof(*out));
+        out->type = type;
+        if (type == DFE_PRESET_COORD) {
+            if (n != 1u || d[0] > 1u) {
+                return -1;
+            }
+            out->on = d[0];
+            return 1;
+        }
+        if (n < 1u) {
+            return -1;
+        }
+        name_len = d[0];
+        tail = type == DFE_PRESET_BLOCK ? 1u : type == DFE_PRESET_PARAM ? 4u : 0u;
+        if (name_len < 1u ||
+            name_len > (type == DFE_PRESET_BLOCK ? DFE_NAME_MAX : DFE_ID_MAX) ||
+            n != 1u + name_len + tail) {
+            return -1;
+        }
+        out->name.ptr = (const char *)(d + 1);
+        out->name.len = (uint8_t)name_len;
+        if (type == DFE_PRESET_BLOCK) {
+            out->on = d[1 + name_len];
+            if (out->on > 1u) {
+                return -1;
+            }
+        } else if (type == DFE_PRESET_PARAM) {
+            if (!is_finite_f32(d + 1 + name_len)) {
+                return -1;
+            }
+            out->value = get_f32(d + 1 + name_len);
+        }
+        return 1;
+    }
+    return 0;
+}
+
+int dfe_preset_content_check(const uint8_t *content, size_t len)
+{
+    dfe_preset_record record;
+    size_t pos = 0;
+    int rc;
+
+    while ((rc = dfe_preset_record_next(content, len, &pos, &record)) == 1) {
+    }
+    return rc == 0;
+}
+
+uint32_t dfe_crc32(uint32_t crc, const void *data, size_t len)
+{
+    const uint8_t *p = (const uint8_t *)data;
+
+    crc = ~crc;
+    while (len-- != 0u) {
+        crc ^= *p++;
+        for (int i = 0; i < 8; i++) {
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+        }
+    }
+    return ~crc;
+}

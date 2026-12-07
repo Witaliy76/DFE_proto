@@ -34,6 +34,26 @@ static void add_f32(char *out, size_t cap, const char *key, float value)
     snprintf(out + n, cap - n, "%s=%.9g\n", key, (double)value);
 }
 
+static void add_int(char *out, size_t cap, const char *key, long value)
+{
+    size_t n = strlen(out);
+    snprintf(out + n, cap - n, "%s=%ld\n", key, value);
+}
+
+static void add_hex(char *out, size_t cap, const char *key, const uint8_t *p, size_t len)
+{
+    char hex[80];
+    dfe_str s;
+    for (size_t i = 0; i < len && i < 32u; i++) {
+        snprintf(hex + 2 * i, 3, "%02x", p[i]);
+    }
+    s.ptr = hex;
+    s.len = (uint8_t)(2 * len);
+    add_str(out, cap, key, s);
+}
+
+#include "test_live.h"
+
 static void decode_param(const dfe_param_desc *p, unsigned i, char *text, size_t cap)
 {
     char key[48];
@@ -99,6 +119,10 @@ static int decode(const vector *v, const uint8_t *p, size_t len,
                   char *text, size_t cap, uint8_t *re, size_t *re_len)
 {
     text[0] = '\0';
+    {
+        int rc = decode_live(v->message, p, len, text, cap, re, re_len);
+        if (rc >= 0) return rc;
+    }
     if (strcmp(v->message, "CAPS") == 0) {
         dfe_caps m;
         if (!dfe_caps_parse(p, len, &m)) return 0;

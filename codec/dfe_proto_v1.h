@@ -3,8 +3,9 @@
  *
  * dfe_proto_v1.h - message payloads of DFE protocol v1.0 (docs/PROTOCOL.md).
  * Covered so far: PING, PONG, PROTOCOL_INFO, DEVICE_INFO, CAPS, BLOCK_DESC,
- * SET_BLOCK, BLOCK_EVENT, DESC, STATE, SET_PARAM, PARAM, their requests and the
- * layout fingerprint. Floats are IEEE 754 binary32.
+ * SET_BLOCK, BLOCK_EVENT, DESC, STATE, SET_PARAM, PARAM, their requests, the
+ * layout fingerprint, ACK, BYPASS, VOLUME, SUBSCRIBE, METER_DESC, METERS, LOAD,
+ * EQ_CURVE, EVENT and LOG: everything of the base level. Floats are IEEE 754 binary32.
  *
  * Plain C99: no heap, no globals. Builders and parsers work on payloads; the
  * frame envelope is in dfe_proto.h.
@@ -339,6 +340,229 @@ int dfe_param_event_parse(const uint8_t *payload, size_t len, dfe_param_event *o
 uint32_t dfe_fp_add(uint32_t fp, const char *str, size_t len);
 /* Service parameter: the part after the first dot starts with '_'. */
 int dfe_id_is_service(const char *id, size_t len);
+
+/* ------------------------------------------- ACK, bypass, volume ------ */
+
+#define DFE_TAG_ACK_ACTUAL_RATE 0x3Fu
+
+typedef struct {
+    uint8_t seq; /* of the acknowledged request */
+    uint8_t result;
+    uint8_t has_actual_rate;
+    uint8_t actual_rate_hz;
+} dfe_ack;
+
+size_t dfe_ack_build(const dfe_ack *in, uint8_t *out, size_t cap);
+int dfe_ack_parse(const uint8_t *payload, size_t len, dfe_ack *out);
+
+#define DFE_MSG_SET_VOLUME_DSP 0x48u
+#define DFE_MSG_BYPASS 0x4Cu
+#define DFE_MSG_VOLUME_STATE 0xC4u
+#define DFE_MSG_BYPASS_STATE 0xCCu
+#define DFE_BYPASS_STATE_SIZE 10u
+#define DFE_VOLUME_STATE_SIZE 13u
+
+/* The BYPASS and volume commands: an empty payload reads (is_write 0). */
+typedef struct {
+    uint8_t is_write;
+    uint8_t on; /* 0 or 1 */
+    uint8_t has_expected_revision;
+    uint32_t expected_revision;
+} dfe_bypass_cmd;
+
+typedef struct {
+    uint8_t is_write;
+    int16_t volume_cdb;
+    uint8_t mute; /* 0 or 1 */
+    int8_t balance_db;
+    uint8_t has_expected_revision;
+    uint32_t expected_revision;
+} dfe_volume_cmd;
+
+/* A read has length 0, so these builders report success as the return value and
+   the length through *len. The parsers are the strict module side. */
+int dfe_bypass_cmd_build(const dfe_bypass_cmd *in, uint8_t *out, size_t cap, size_t *len);
+int dfe_bypass_cmd_parse(const uint8_t *payload, size_t len, dfe_bypass_cmd *out);
+int dfe_volume_cmd_build(const dfe_volume_cmd *in, uint8_t *out, size_t cap, size_t *len);
+int dfe_volume_cmd_parse(const uint8_t *payload, size_t len, dfe_volume_cmd *out);
+
+typedef struct {
+    uint8_t on;
+    uint8_t transitioning;
+    uint32_t state_revision;
+    uint32_t origin_session_id;
+} dfe_bypass_state;
+
+typedef struct {
+    int16_t volume_cdb;
+    uint8_t mute;
+    int8_t balance_db;
+    uint8_t owner;
+    uint32_t state_revision;
+    uint32_t origin_session_id;
+} dfe_volume_state;
+
+size_t dfe_bypass_state_build(const dfe_bypass_state *in, uint8_t *out, size_t cap);
+int dfe_bypass_state_parse(const uint8_t *payload, size_t len, dfe_bypass_state *out);
+size_t dfe_volume_state_build(const dfe_volume_state *in, uint8_t *out, size_t cap);
+int dfe_volume_state_parse(const uint8_t *payload, size_t len, dfe_volume_state *out);
+
+/* ------------------------------------------------------------- meters */
+
+#define DFE_MSG_SUBSCRIBE 0x49u
+#define DFE_MSG_GET_METER_DESC 0x5Cu /* dfe_range_request */
+#define DFE_MSG_METERS 0xC6u
+#define DFE_MSG_METER_DESC 0xD7u
+#define DFE_METER_DESC_HEADER_SIZE 10u
+
+#define DFE_STREAM_LEVELS 0x0001u
+#define DFE_STREAM_EFFECTIVE 0x0020u
+#define DFE_STREAM_BLOCK_METERS 0x0040u
+
+typedef struct {
+    uint16_t streams_mask;
+    uint8_t rate_hz;
+    /* only with DFE_STREAM_BLOCK_METERS */
+    uint32_t meters_fp;
+    uint8_t mask_len; /* 1..32 */
+    const uint8_t *mask;
+} dfe_subscribe;
+
+size_t dfe_subscribe_build(const dfe_subscribe *in, uint8_t *out, size_t cap);
+int dfe_subscribe_parse(const uint8_t *payload, size_t len, dfe_subscribe *out);
+
+typedef struct {
+    uint16_t first_index;
+    uint16_t count;
+    uint16_t meters_left;
+    uint32_t meters_fp;
+} dfe_meter_desc_header;
+
+typedef struct {
+    uint16_t index;
+    uint16_t slot;
+    uint8_t kind;
+    uint8_t value_type; /* 0 f32, 1 u32 */
+    float min, max;
+    dfe_str id;   /* 1..63 */
+    dfe_str unit; /* 0..15 */
+} dfe_meter_record;
+
+/* Same usage as the block list functions. */
+size_t dfe_meter_desc_begin(const dfe_meter_desc_header *header, uint8_t *out, size_t cap);
+int dfe_meter_desc_add(const dfe_meter_record *record, uint8_t *out, size_t cap, size_t *pos);
+void dfe_meter_desc_set_left(uint8_t *out, uint16_t meters_left);
+int dfe_meter_desc_parse(const uint8_t *payload, size_t len, dfe_meter_desc_header *out);
+int dfe_meter_desc_next(const uint8_t *payload, size_t len, size_t *pos, dfe_meter_record *out);
+
+/* One (index, value) pair; `bits` holds the f32 or u32 as sent. */
+typedef struct {
+    uint16_t index;
+    uint32_t bits;
+} dfe_meter_value;
+
+float dfe_bits_to_f32(uint32_t bits);
+uint32_t dfe_f32_to_bits(float value);
+
+/* A METERS frame. Only the parts named in streams_mask are used. */
+typedef struct {
+    uint16_t streams_mask;
+    int16_t peak_l, peak_r, rms_l, rms_r;
+    uint32_t layout_fp;
+    uint8_t effective_count;
+    uint32_t meters_fp;
+    uint8_t block_count;
+} dfe_meters;
+
+size_t dfe_meters_build(const dfe_meters *in, const dfe_meter_value *effective,
+                        const dfe_meter_value *block, uint8_t *out, size_t cap);
+int dfe_meters_parse(const uint8_t *payload, size_t len, dfe_meters *out);
+/* Pair `i` of a payload accepted by dfe_meters_parse(); 0 when out of range. */
+int dfe_meters_effective(const uint8_t *payload, size_t len, unsigned i, dfe_meter_value *out);
+int dfe_meters_block(const uint8_t *payload, size_t len, unsigned i, dfe_meter_value *out);
+
+/* ------------------------------------------------- load and EQ curve */
+
+#define DFE_MSG_GET_EQ_CURVE 0x4Eu
+#define DFE_MSG_GET_LOAD 0x50u /* no payload */
+#define DFE_MSG_LOAD 0xC8u
+#define DFE_MSG_EQ_CURVE 0xCAu
+#define DFE_LOAD_SIZE 11u
+#define DFE_LOAD_HAS_SLOTS 0x01u
+#define DFE_EQ_POINTS_MAX 128u
+
+typedef struct {
+    uint8_t flags;
+    uint16_t mean_cdeg;
+    uint16_t peak_cdeg;
+    uint32_t overload_count;
+    uint16_t window_ms;
+    /* only with DFE_LOAD_HAS_SLOTS */
+    uint32_t layout_fp;
+    uint8_t slot_count;
+} dfe_load;
+
+typedef struct {
+    uint16_t slot;
+    uint16_t mean_cdeg;
+    uint16_t peak_cdeg;
+} dfe_slot_load;
+
+size_t dfe_load_build(const dfe_load *in, const dfe_slot_load *slots, uint8_t *out, size_t cap);
+int dfe_load_parse(const uint8_t *payload, size_t len, dfe_load *out);
+int dfe_load_slot(const uint8_t *payload, size_t len, unsigned i, dfe_slot_load *out);
+
+typedef struct {
+    uint16_t slot;
+    uint8_t n_points; /* 1..128 */
+} dfe_eq_curve_request;
+
+typedef struct {
+    uint16_t slot;
+    uint16_t f_min_hz;
+    uint16_t f_max_hz;
+    uint8_t n_points;
+} dfe_eq_curve;
+
+size_t dfe_eq_curve_request_build(const dfe_eq_curve_request *in, uint8_t *out, size_t cap);
+int dfe_eq_curve_request_parse(const uint8_t *payload, size_t len, dfe_eq_curve_request *out);
+size_t dfe_eq_curve_build(const dfe_eq_curve *in, const int16_t *cdb, uint8_t *out, size_t cap);
+int dfe_eq_curve_parse(const uint8_t *payload, size_t len, dfe_eq_curve *out);
+/* Point `i` in 0.01 dB of a payload accepted by dfe_eq_curve_parse(). */
+int16_t dfe_eq_curve_point(const uint8_t *payload, unsigned i);
+
+/* ------------------------------------------------------ events and log */
+
+#define DFE_MSG_EVENT 0x89u
+#define DFE_MSG_LOG 0x8Au
+#define DFE_TAG_LOG_TEXT 0x20u
+
+#define DFE_EVENT_FORMAT_CHANGED 0x41u
+#define DFE_EVENT_PRESET_APPLIED 0x44u
+#define DFE_EVENT_STATE_RESYNC 0x4Au
+
+typedef struct {
+    uint8_t code;
+    uint8_t has_rate_hz, has_slot_bits, has_state_revision, has_reason;
+    uint32_t rate_hz;       /* tag 0x32 */
+    uint8_t slot_bits;      /* tag 0x33 */
+    uint32_t state_revision; /* tag 0x34 */
+    uint8_t reason;         /* tag 0x35 */
+    const uint8_t *preset_id; /* tag 0x36, 16 bytes, NULL when absent */
+    uint8_t has_skipped;
+    uint16_t skipped; /* tag 0x37 */
+} dfe_event;
+
+size_t dfe_event_build(const dfe_event *in, uint8_t *out, size_t cap);
+int dfe_event_parse(const uint8_t *payload, size_t len, dfe_event *out);
+
+typedef struct {
+    uint8_t level; /* 1 error, 2 warning */
+    dfe_str text;
+} dfe_log;
+
+size_t dfe_log_build(const dfe_log *in, uint8_t *out, size_t cap);
+int dfe_log_parse(const uint8_t *payload, size_t len, dfe_log *out);
 
 #ifdef __cplusplus
 } /* extern "C" */

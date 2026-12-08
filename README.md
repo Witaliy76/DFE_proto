@@ -1,5 +1,14 @@
 # DFE_proto
-Dsp for Esp protocol
+
+[Русский](README.ru.md)
+
+Control protocol between a DSP module and its remote or audio source. Used for parameters and meters; audio is not carried.
+
+**Status:** v1.0.0-rc1 — release candidate; the format may still be refined before v1.0.0.
+
+## Specification
+- [docs/PROTOCOL.md](docs/PROTOCOL.md) — Russian (primary)
+- [docs/PROTOCOL.en.md](docs/PROTOCOL.en.md) — English
 
 ## License
 - Specification text (`docs/`): CC BY 4.0, see [docs/LICENSE](docs/LICENSE).
@@ -8,10 +17,10 @@ Dsp for Esp protocol
 Copyright (c) 2026 Witaliy76.
 
 ## Layout
-- `docs/PROTOCOL.md` - the specification
-- `codec/` - C99 codec, no allocations: frame and TLV (`dfe_proto.*`), v1.0 messages (`dfe_proto_v1.*`)
-- `vectors/` - golden vectors (JSON), shared by every implementation
-- `tests/`, `tools/` - tests and the vector generator
+- `docs/PROTOCOL.md`, `docs/PROTOCOL.en.md` — the specification
+- `codec/` — C99 codec, no allocations: frame and TLV (`dfe_proto.*`), v1.0 messages (`dfe_proto_v1.*`)
+- `vectors/` — golden vectors (JSON), shared by every implementation
+- `tests/`, `tools/` — tests and the vector generator
 
 The codec covers every message of version 1.0.
 
@@ -25,9 +34,9 @@ edit the copy: changes go to this repository first. `VERSION` names the tag
 ## Golden vectors
 Each entry of `vectors/*.json` has the full frame (`frame`), its payload
 (both hex), header fields and:
-- `valid` - `false`: the frame itself is correct, the payload must be rejected
-- `canonical` - `true`: encoding `fields` must give exactly these bytes
-- `fields` - expected decoded values; `device_id`, `client_id`, `preset_id`,
+- `valid` — `false`: the frame itself is correct, the payload must be rejected
+- `canonical` — `true`: encoding `fields` must give exactly these bytes
+- `fields` — expected decoded values; `device_id`, `client_id`, `preset_id`,
   `mask` and `data` are hex; empty strings are left out
 
 Vectors with the message `PRESET_CONTENT` are not messages: their `payload`

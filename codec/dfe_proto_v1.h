@@ -6,7 +6,8 @@
  * SET_BLOCK, BLOCK_EVENT, DESC, STATE, SET_PARAM, PARAM, their requests, the
  * layout fingerprint, ACK, BYPASS, VOLUME, SUBSCRIBE, METER_DESC, METERS, LOAD,
  * EQ_CURVE, EVENT and LOG: everything of the base level; plus sessions,
- * Coordinator, RESET, STREAM, VOLUME_OWNER, FORMAT and module presets. Floats are IEEE 754 binary32.
+ * Coordinator, RESET, STREAM, VOLUME_OWNER, FORMAT, module presets,
+ * diagnostics, scope and the jRadio messages: every message of version 1.0. Floats are IEEE 754 binary32.
  *
  * Plain C99: no heap, no globals. Builders and parsers work on payloads; the
  * frame envelope is in dfe_proto.h.
@@ -808,6 +809,93 @@ int dfe_preset_content_check(const uint8_t *content, size_t len);
 
 /* The common (zlib) CRC32. Start with 0 and pass the result back to continue. */
 uint32_t dfe_crc32(uint32_t crc, const void *data, size_t len);
+
+/* ------------------------------------------------ diagnostics, scope */
+
+#define DFE_MSG_GET_SCOPE 0x58u
+#define DFE_MSG_GET_DIAGNOSTICS 0x59u /* no payload */
+#define DFE_MSG_SCOPE 0xC7u
+#define DFE_MSG_DIAGNOSTICS 0xD4u
+
+#define DFE_DIAG_COUNT 14u
+#define DFE_DIAG_SIZE (DFE_DIAG_COUNT * 4u)
+#define DFE_DIAG_NO_DATA 0xFFFFFFFFu
+#define DFE_SCOPE_HEADER_SIZE 18u
+#define DFE_SCOPE_POINTS_MAX 1024u
+
+typedef struct {
+    uint32_t uptime_s;
+    uint32_t rx_frames_ok;
+    uint32_t crc_errors;
+    uint32_t length_errors;
+    uint32_t overlong_errors;
+    uint32_t escape_errors;
+    uint32_t tx_dropped;
+    uint32_t rx_overflows;
+    uint32_t tx_overflows;
+    uint32_t audio_overload_count;
+    uint32_t free_heap_bytes;
+    uint32_t min_free_heap_bytes;
+    uint32_t last_process_us;
+    uint32_t peak_process_us;
+} dfe_diagnostics;
+
+typedef struct {
+    uint8_t kind;    /* 1 waveform, 2 spectrum */
+    uint8_t channel; /* 0 left, 1 right, 2 sum */
+    uint16_t points; /* 1..1024 */
+} dfe_scope_request;
+
+typedef struct {
+    uint16_t capture_id;
+    uint8_t kind;
+    uint8_t channel;
+    uint8_t encoding; /* 1 i16 samples, 2 i16 in 0.01 dB */
+    uint8_t flags;    /* bit 0: last part */
+    uint32_t rate_hz;
+    uint16_t total_points;
+    uint16_t first_point;
+    uint16_t point_count;
+    uint16_t data_len;
+    const uint8_t *data;
+} dfe_scope;
+
+size_t dfe_diagnostics_build(const dfe_diagnostics *in, uint8_t *out, size_t cap);
+int dfe_diagnostics_parse(const uint8_t *payload, size_t len, dfe_diagnostics *out);
+size_t dfe_scope_request_build(const dfe_scope_request *in, uint8_t *out, size_t cap);
+int dfe_scope_request_parse(const uint8_t *payload, size_t len, dfe_scope_request *out);
+size_t dfe_scope_build(const dfe_scope *in, uint8_t *out, size_t cap);
+int dfe_scope_parse(const uint8_t *payload, size_t len, dfe_scope *out);
+/* Point `i` of a part with encoding 1 or 2 accepted by dfe_scope_parse(). */
+int16_t dfe_scope_point(const dfe_scope *scope, unsigned i);
+
+/* ------------------------------------------------------------- jRadio */
+
+#define DFE_MSG_JR_SET_VOLUME 0x08u
+#define DFE_MSG_JR_I2S_FORMAT 0x09u
+#define DFE_MSG_JR_VOLUME 0x85u
+#define DFE_MSG_JR_LEVEL 0x8Du
+#define DFE_JR_VOLUME_MAX 127u
+
+typedef struct {
+    uint32_t rate_hz;
+    uint8_t bits;
+    uint8_t channels;
+} dfe_jr_i2s_format;
+
+typedef struct {
+    uint16_t rms_l, rms_r; /* 0..32768 */
+} dfe_jr_level;
+
+/* One byte 0..127 in both directions. The request is exact (module side),
+   the event may be longer (host side). */
+size_t dfe_jr_volume_build(uint8_t volume, uint8_t *out, size_t cap);
+int dfe_jr_set_volume_parse(const uint8_t *payload, size_t len, uint8_t *volume);
+int dfe_jr_volume_parse(const uint8_t *payload, size_t len, uint8_t *volume);
+size_t dfe_jr_i2s_format_build(const dfe_jr_i2s_format *in, uint8_t *out, size_t cap);
+int dfe_jr_i2s_format_parse(const uint8_t *payload, size_t len, dfe_jr_i2s_format *out);
+size_t dfe_jr_level_build(const dfe_jr_level *in, uint8_t *out, size_t cap);
+int dfe_jr_level_parse(const uint8_t *payload, size_t len, dfe_jr_level *out);
 
 #ifdef __cplusplus
 } /* extern "C" */

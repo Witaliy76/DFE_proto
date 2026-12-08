@@ -13,11 +13,7 @@ Copyright (c) 2026 Witaliy76.
 - `vectors/` - golden vectors (JSON), shared by every implementation
 - `tests/`, `tools/` - tests and the vector generator
 
-The codec covers PING, PONG, PROTOCOL_INFO, DEVICE_INFO, CAPS, BLOCK_DESC,
-SET_BLOCK, BLOCK_EVENT, DESC, STATE, SET_PARAM, PARAM, the layout
-fingerprint, ACK, BYPASS, VOLUME, SUBSCRIBE, METER_DESC, METERS, LOAD,
-EQ_CURVE, EVENT and LOG: all messages of the base level; also sessions,
-Coordinator, RESET, STREAM, VOLUME_OWNER, FORMAT and module presets.
+The codec covers every message of version 1.0.
 
 ## Golden vectors
 Each entry of `vectors/*.json` has the full frame (`frame`), its payload

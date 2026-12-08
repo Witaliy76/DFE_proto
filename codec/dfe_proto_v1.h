@@ -6,7 +6,7 @@
  * SET_BLOCK, BLOCK_EVENT, DESC, STATE, SET_PARAM, PARAM, their requests, the
  * layout fingerprint, ACK, BYPASS, VOLUME, SUBSCRIBE, METER_DESC, METERS, LOAD,
  * EQ_CURVE, EVENT and LOG: everything of the base level; plus sessions,
- * Coordinator, RESET, STREAM, VOLUME_OWNER and FORMAT. Floats are IEEE 754 binary32.
+ * Coordinator, RESET, STREAM, VOLUME_OWNER, FORMAT and module presets. Floats are IEEE 754 binary32.
  *
  * Plain C99: no heap, no globals. Builders and parsers work on payloads; the
  * frame envelope is in dfe_proto.h.
@@ -684,6 +684,130 @@ int dfe_owner_cmd_build(const dfe_owner_cmd *in, uint8_t *out, size_t cap, size_
 int dfe_owner_cmd_parse(const uint8_t *payload, size_t len, dfe_owner_cmd *out);
 size_t dfe_format_build(const dfe_format *in, uint8_t *out, size_t cap);
 int dfe_format_parse(const uint8_t *payload, size_t len, dfe_format *out);
+
+/* ------------------------------------------------------ module presets */
+
+#define DFE_MSG_PRESET_BEGIN 0x45u
+#define DFE_MSG_PRESET_CHUNK 0x46u
+#define DFE_MSG_PRESET_COMMIT 0x47u
+#define DFE_MSG_PRESET_LIST_GET 0x55u /* dfe_range_request */
+#define DFE_MSG_PRESET_APPLY 0x56u
+#define DFE_MSG_PRESET_DELETE 0x57u
+#define DFE_MSG_PRESET_GET 0x5Du
+#define DFE_MSG_PRESET_LIST 0xD3u
+#define DFE_MSG_PRESET_TRANSFER 0xD8u
+#define DFE_MSG_PRESET_DATA 0xD9u
+
+#define DFE_PRESET_ID_SIZE 16u
+#define DFE_PRESET_FORMAT 1u
+#define DFE_PRESET_CHUNK_MAX 510u
+#define DFE_PRESET_LIST_HEADER_SIZE 12u
+#define DFE_PRESET_DATA_HEADER_SIZE 24u
+
+typedef struct {
+    const uint8_t *preset_id; /* 16 bytes */
+    uint16_t format_version;
+    uint32_t total_size;
+    uint32_t crc32;
+    dfe_str name; /* 1..31 */
+} dfe_preset_begin;
+
+typedef struct {
+    uint32_t transfer_id;
+    uint16_t max_chunk;
+} dfe_preset_transfer;
+
+typedef struct {
+    uint32_t transfer_id;
+    uint32_t offset;
+    uint16_t len; /* 1..510 */
+    const uint8_t *data;
+} dfe_preset_chunk;
+
+typedef struct {
+    uint32_t transfer_id;
+    uint32_t crc32;
+} dfe_preset_commit;
+
+typedef struct {
+    const uint8_t *preset_id;
+    uint32_t offset;
+} dfe_preset_get;
+
+typedef struct {
+    const uint8_t *preset_id;
+    uint32_t total_size;
+    uint32_t offset;
+    uint16_t len;
+    const uint8_t *data;
+} dfe_preset_data;
+
+typedef struct {
+    const uint8_t *preset_id;
+    uint8_t has_expected_revision;
+    uint32_t expected_revision;
+} dfe_preset_apply; /* DELETE: dfe_preset_delete_*() */
+
+typedef struct {
+    uint16_t first_index;
+    uint16_t count;
+    uint16_t left;
+    uint32_t max_size;
+    uint16_t max_presets;
+} dfe_preset_list_header;
+
+typedef struct {
+    const uint8_t *preset_id;
+    dfe_str name; /* 1..31 */
+} dfe_preset_entry;
+
+size_t dfe_preset_begin_build(const dfe_preset_begin *in, uint8_t *out, size_t cap);
+int dfe_preset_begin_parse(const uint8_t *payload, size_t len, dfe_preset_begin *out);
+size_t dfe_preset_transfer_build(const dfe_preset_transfer *in, uint8_t *out, size_t cap);
+int dfe_preset_transfer_parse(const uint8_t *payload, size_t len, dfe_preset_transfer *out);
+size_t dfe_preset_chunk_build(const dfe_preset_chunk *in, uint8_t *out, size_t cap);
+int dfe_preset_chunk_parse(const uint8_t *payload, size_t len, dfe_preset_chunk *out);
+size_t dfe_preset_commit_build(const dfe_preset_commit *in, uint8_t *out, size_t cap);
+int dfe_preset_commit_parse(const uint8_t *payload, size_t len, dfe_preset_commit *out);
+size_t dfe_preset_get_build(const dfe_preset_get *in, uint8_t *out, size_t cap);
+int dfe_preset_get_parse(const uint8_t *payload, size_t len, dfe_preset_get *out);
+size_t dfe_preset_data_build(const dfe_preset_data *in, uint8_t *out, size_t cap);
+int dfe_preset_data_parse(const uint8_t *payload, size_t len, dfe_preset_data *out);
+size_t dfe_preset_apply_build(const dfe_preset_apply *in, uint8_t *out, size_t cap);
+int dfe_preset_apply_parse(const uint8_t *payload, size_t len, dfe_preset_apply *out);
+size_t dfe_preset_delete_build(const uint8_t *preset_id, uint8_t *out, size_t cap);
+int dfe_preset_delete_parse(const uint8_t *payload, size_t len, const uint8_t **preset_id);
+
+/* Same usage as the block list functions. */
+size_t dfe_preset_list_begin(const dfe_preset_list_header *header, uint8_t *out, size_t cap);
+int dfe_preset_list_add(const dfe_preset_entry *entry, uint8_t *out, size_t cap, size_t *pos);
+void dfe_preset_list_set_left(uint8_t *out, uint16_t left);
+int dfe_preset_list_parse(const uint8_t *payload, size_t len, dfe_preset_list_header *out);
+int dfe_preset_list_next(const uint8_t *payload, size_t len, size_t *pos, dfe_preset_entry *out);
+
+/* ---- preset content (not a message: the bytes sent in chunks) ---- */
+
+#define DFE_PRESET_BLOCK 1u
+#define DFE_PRESET_PARAM 2u
+#define DFE_PRESET_AUTO 3u
+#define DFE_PRESET_COORD 4u
+
+typedef struct {
+    uint8_t type;
+    dfe_str name;  /* BLOCK: slot name 1..31; PARAM, AUTO: full id 1..63 */
+    uint8_t on;    /* BLOCK: enabled; COORD: switch */
+    float value;   /* PARAM */
+} dfe_preset_record;
+
+/* Append one record of a known type at *pos. */
+int dfe_preset_record_add(const dfe_preset_record *record, uint8_t *out, size_t cap, size_t *pos);
+/* 1: a known record (unknown types are skipped), 0: end, -1: damaged. */
+int dfe_preset_record_next(const uint8_t *content, size_t len, size_t *pos, dfe_preset_record *out);
+/* 1 when the whole content is well formed. */
+int dfe_preset_content_check(const uint8_t *content, size_t len);
+
+/* The common (zlib) CRC32. Start with 0 and pass the result back to continue. */
+uint32_t dfe_crc32(uint32_t crc, const void *data, size_t len);
 
 #ifdef __cplusplus
 } /* extern "C" */

@@ -54,6 +54,7 @@ static void add_hex(char *out, size_t cap, const char *key, const uint8_t *p, si
 
 #include "test_live.h"
 #include "test_control.h"
+#include "test_presets.h"
 
 static void decode_param(const dfe_param_desc *p, unsigned i, char *text, size_t cap)
 {
@@ -124,6 +125,8 @@ static int decode(const vector *v, const uint8_t *p, size_t len,
         int rc = decode_live(v->message, p, len, text, cap, re, re_len);
         if (rc >= 0) return rc;
         rc = decode_control(v->message, p, len, text, cap, re, re_len);
+        if (rc >= 0) return rc;
+        rc = decode_presets(v->message, p, len, text, cap, re, re_len);
         if (rc >= 0) return rc;
     }
     if (strcmp(v->message, "CAPS") == 0) {
@@ -375,6 +378,13 @@ int main(void)
         CHECK(v, fp == 0x0095B3D4u);
         CHECK(v, dfe_id_is_service("tone._x", 7) && !dfe_id_is_service("tone.x_", 7));
         CHECK(v, !dfe_id_is_service("_tone.x", 7) && !dfe_id_is_service("tone.", 5));
+    }
+
+    /* CRC32 reference value of section 26, in one piece and in two. */
+    {
+        const vector *v = &vectors[0];
+        CHECK(v, dfe_crc32(0, "123456789", 9) == 0xCBF43926u);
+        CHECK(v, dfe_crc32(dfe_crc32(0, "1234", 4), "56789", 5) == 0xCBF43926u);
     }
 
     printf("%zu vectors, %d failures\n", count, failures);

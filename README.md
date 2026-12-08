@@ -15,6 +15,13 @@ Copyright (c) 2026 Witaliy76.
 
 The codec covers every message of version 1.0.
 
+## Using the codec in another project
+Copy all files of `codec/`, including `VERSION`, from a release tag and do not
+edit the copy: changes go to this repository first. `VERSION` names the tag
+(`1.0.0` is tag `v1.0.0`). To check a copy, in an up to date clone with tags:
+
+    python3 tools/check_copy.py path/to/the/copy
+
 ## Golden vectors
 Each entry of `vectors/*.json` has the full frame (`frame`), its payload
 (both hex), header fields and:

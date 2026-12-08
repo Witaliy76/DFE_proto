@@ -713,6 +713,73 @@ def presets():
     return out
 
 
+def final():
+    out = []
+    add = make_adder(out)
+
+    def good(name, message, mtype, payload, fields, canonical=True):
+        add(name, message, mtype, 51, payload, fields=fields, canonical=canonical)
+
+    def bad(name, message, mtype, payload):
+        add(name, message, mtype, 51, payload, valid=False)
+
+    # diagnostics
+    good("get_diagnostics", "GET_DIAGNOSTICS", 0x59, b"", {})
+    bad("get_diagnostics_with_payload", "GET_DIAGNOSTICS", 0x59, b"\0")
+    keys = ("uptime_s rx_frames_ok crc_errors length_errors overlong_errors escape_errors "
+            "tx_dropped rx_overflows tx_overflows audio_overload_count free_heap_bytes "
+            "min_free_heap_bytes last_process_us peak_process_us").split()
+    values = [3600, 1000, 1, 2, 3, 4, 5, 6, 7, 8, 200000, 150000, 900, 0xFFFFFFFF]
+    dp = struct.pack("<14I", *values)
+    good("diagnostics", "DIAGNOSTICS", 0xD4, dp, dict(zip(keys, values)))
+    good("diagnostics_longer", "DIAGNOSTICS", 0xD4, dp + b"\0\0\0\0", dict(zip(keys, values)),
+         canonical=False)
+    bad("diagnostics_short", "DIAGNOSTICS", 0xD4, dp[:-1])
+
+    # scope
+    def request(kind, channel, points):
+        return struct.pack("<BBH", kind, channel, points)
+
+    good("get_scope", "GET_SCOPE", 0x58, request(2, 2, 512), dict(kind=2, channel=2, points=512))
+    bad("get_scope_kind_0", "GET_SCOPE", 0x58, request(0, 0, 1))
+    bad("get_scope_kind_3", "GET_SCOPE", 0x58, request(3, 0, 1))
+    bad("get_scope_channel_3", "GET_SCOPE", 0x58, request(1, 3, 1))
+    bad("get_scope_zero_points", "GET_SCOPE", 0x58, request(1, 0, 0))
+    bad("get_scope_1025_points", "GET_SCOPE", 0x58, request(1, 0, 1025))
+    bad("get_scope_long", "GET_SCOPE", 0x58, request(1, 0, 1) + b"\0")
+
+    def scope(encoding, total, first, count, data):
+        return struct.pack("<HBBBBIHHHH", 9, 1, 0, encoding, 1, 44100, total, first, count,
+                           len(data)) + data
+
+    samples = struct.pack("<hhh", -32768, 0, 32767)
+    base = dict(capture_id=9, kind=1, channel=0, encoding=1, flags=1, rate_hz=44100,
+                total_points=5, first_point=2, point_count=3)
+    good("scope", "SCOPE", 0xC7, scope(1, 5, 2, 3, samples), dict(base, data=samples.hex()))
+    good("scope_unknown_encoding", "SCOPE", 0xC7, scope(9, 5, 2, 3, b"\x01"),
+         dict(base, encoding=9, data="01"))
+    bad("scope_data_cut", "SCOPE", 0xC7, scope(1, 5, 2, 3, samples)[:-1])
+    bad("scope_data_len_wrong", "SCOPE", 0xC7, scope(1, 5, 2, 3, samples[:-2]))
+    bad("scope_beyond_total", "SCOPE", 0xC7, scope(1, 4, 2, 3, samples))
+    bad("scope_header_cut", "SCOPE", 0xC7, scope(1, 5, 2, 3, samples)[:17])
+
+    # jRadio
+    good("jr_set_volume", "JR_SET_VOLUME", 0x08, bytes([127]), dict(volume=127))
+    bad("jr_set_volume_128", "JR_SET_VOLUME", 0x08, bytes([128]))
+    bad("jr_set_volume_long", "JR_SET_VOLUME", 0x08, bytes([1, 0]))
+    bad("jr_set_volume_empty", "JR_SET_VOLUME", 0x08, b"")
+    good("jr_volume", "JR_VOLUME", 0x85, bytes([0]), dict(volume=0))
+    bad("jr_volume_128", "JR_VOLUME", 0x85, bytes([128]))
+    ip = struct.pack("<IBB", 48000, 32, 2)
+    good("jr_i2s_format", "JR_I2S_FORMAT", 0x09, ip, dict(rate_hz=48000, bits=32, channels=2))
+    bad("jr_i2s_format_short", "JR_I2S_FORMAT", 0x09, ip[:-1])
+    bad("jr_i2s_format_long", "JR_I2S_FORMAT", 0x09, ip + b"\0")
+    lp = struct.pack("<HH", 32768, 12)
+    good("jr_level", "JR_LEVEL", 0x8D, lp, dict(rms_l=32768, rms_r=12))
+    bad("jr_level_short", "JR_LEVEL", 0x8D, lp[:-1])
+    return out
+
+
 def flatten(value, prefix=""):
     if isinstance(value, dict):
         for k, v in value.items():
@@ -759,7 +826,7 @@ def render_header(vs):
 
 
 def main():
-    sets = {"handshake": handshake(), "blocks": blocks(), "params": params(), "live": live(), "control": control(), "presets": presets()}
+    sets = {"handshake": handshake(), "blocks": blocks(), "params": params(), "live": live(), "control": control(), "presets": presets(), "extras": final()}
     vs = [v for group in sets.values() for v in group]
     assert len({v["name"] for v in vs}) == len(vs)
     assert crc16(b"123456789") == 0x29B1

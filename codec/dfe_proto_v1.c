@@ -2505,3 +2505,189 @@ uint32_t dfe_crc32(uint32_t crc, const void *data, size_t len)
     }
     return ~crc;
 }
+
+/* ------------------------------------------------------ diagnostics, scope */
+
+#define DIAG_FIELDS(X) \
+    X(0, uptime_s) X(1, rx_frames_ok) X(2, crc_errors) X(3, length_errors) \
+    X(4, overlong_errors) X(5, escape_errors) X(6, tx_dropped) X(7, rx_overflows) \
+    X(8, tx_overflows) X(9, audio_overload_count) X(10, free_heap_bytes) \
+    X(11, min_free_heap_bytes) X(12, last_process_us) X(13, peak_process_us)
+
+size_t dfe_diagnostics_build(const dfe_diagnostics *in, uint8_t *out, size_t cap)
+{
+    if (in == NULL || out == NULL || cap < DFE_DIAG_SIZE) {
+        return 0;
+    }
+#define PUT(i, f) put_u32(out + 4 * (i), in->f);
+    DIAG_FIELDS(PUT)
+#undef PUT
+    return DFE_DIAG_SIZE;
+}
+
+int dfe_diagnostics_parse(const uint8_t *payload, size_t len, dfe_diagnostics *out)
+{
+    if (payload == NULL || out == NULL || len < DFE_DIAG_SIZE) {
+        return 0;
+    }
+#define GET(i, f) out->f = get_u32(payload + 4 * (i));
+    DIAG_FIELDS(GET)
+#undef GET
+    return 1;
+}
+
+static int scope_request_valid(const dfe_scope_request *r)
+{
+    return r->kind >= 1u && r->kind <= 2u && r->channel <= 2u &&
+           r->points >= 1u && r->points <= DFE_SCOPE_POINTS_MAX;
+}
+
+size_t dfe_scope_request_build(const dfe_scope_request *in, uint8_t *out, size_t cap)
+{
+    if (in == NULL || out == NULL || cap < 4u || !scope_request_valid(in)) {
+        return 0;
+    }
+    out[0] = in->kind;
+    out[1] = in->channel;
+    put_u16(out + 2, in->points);
+    return 4;
+}
+
+int dfe_scope_request_parse(const uint8_t *payload, size_t len, dfe_scope_request *out)
+{
+    if (payload == NULL || out == NULL || len != 4u) {
+        return 0;
+    }
+    out->kind = payload[0];
+    out->channel = payload[1];
+    out->points = get_u16(payload + 2);
+    return scope_request_valid(out);
+}
+
+/* Part bounds, and two bytes per point for the known encodings. */
+static int scope_valid(const dfe_scope *s)
+{
+    if ((uint32_t)s->first_point + s->point_count > s->total_points) {
+        return 0;
+    }
+    return (s->encoding != 1u && s->encoding != 2u) ||
+           (uint32_t)s->data_len == 2u * (uint32_t)s->point_count;
+}
+
+size_t dfe_scope_build(const dfe_scope *in, uint8_t *out, size_t cap)
+{
+    size_t len;
+
+    if (in == NULL || out == NULL || (in->data == NULL && in->data_len != 0u) || !scope_valid(in)) {
+        return 0;
+    }
+    len = DFE_SCOPE_HEADER_SIZE + (size_t)in->data_len;
+    if (len > cap || len > DFE_PROTO_MAX_PAYLOAD) {
+        return 0;
+    }
+    put_u16(out, in->capture_id);
+    out[2] = in->kind;
+    out[3] = in->channel;
+    out[4] = in->encoding;
+    out[5] = in->flags;
+    put_u32(out + 6, in->rate_hz);
+    put_u16(out + 10, in->total_points);
+    put_u16(out + 12, in->first_point);
+    put_u16(out + 14, in->point_count);
+    put_u16(out + 16, in->data_len);
+    if (in->data_len != 0u) {
+        memcpy(out + DFE_SCOPE_HEADER_SIZE, in->data, in->data_len);
+    }
+    return len;
+}
+
+int dfe_scope_parse(const uint8_t *payload, size_t len, dfe_scope *out)
+{
+    if (payload == NULL || out == NULL || len < DFE_SCOPE_HEADER_SIZE) {
+        return 0;
+    }
+    out->capture_id = get_u16(payload);
+    out->kind = payload[2];
+    out->channel = payload[3];
+    out->encoding = payload[4];
+    out->flags = payload[5];
+    out->rate_hz = get_u32(payload + 6);
+    out->total_points = get_u16(payload + 10);
+    out->first_point = get_u16(payload + 12);
+    out->point_count = get_u16(payload + 14);
+    out->data_len = get_u16(payload + 16);
+    out->data = payload + DFE_SCOPE_HEADER_SIZE;
+    return len - DFE_SCOPE_HEADER_SIZE >= out->data_len && scope_valid(out);
+}
+
+int16_t dfe_scope_point(const dfe_scope *scope, unsigned i)
+{
+    return get_i16(scope->data + 2u * (size_t)i);
+}
+
+/* ------------------------------------------------------------------ jRadio */
+
+size_t dfe_jr_volume_build(uint8_t volume, uint8_t *out, size_t cap)
+{
+    if (out == NULL || cap < 1u || volume > DFE_JR_VOLUME_MAX) {
+        return 0;
+    }
+    out[0] = volume;
+    return 1;
+}
+
+int dfe_jr_volume_parse(const uint8_t *payload, size_t len, uint8_t *volume)
+{
+    if (payload == NULL || volume == NULL || len < 1u || payload[0] > DFE_JR_VOLUME_MAX) {
+        return 0;
+    }
+    *volume = payload[0];
+    return 1;
+}
+
+int dfe_jr_set_volume_parse(const uint8_t *payload, size_t len, uint8_t *volume)
+{
+    return len == 1u && dfe_jr_volume_parse(payload, len, volume);
+}
+
+size_t dfe_jr_i2s_format_build(const dfe_jr_i2s_format *in, uint8_t *out, size_t cap)
+{
+    if (in == NULL || out == NULL || cap < 6u) {
+        return 0;
+    }
+    put_u32(out, in->rate_hz);
+    out[4] = in->bits;
+    out[5] = in->channels;
+    return 6;
+}
+
+int dfe_jr_i2s_format_parse(const uint8_t *payload, size_t len, dfe_jr_i2s_format *out)
+{
+    if (payload == NULL || out == NULL || len != 6u) {
+        return 0;
+    }
+    out->rate_hz = get_u32(payload);
+    out->bits = payload[4];
+    out->channels = payload[5];
+    return 1;
+}
+
+size_t dfe_jr_level_build(const dfe_jr_level *in, uint8_t *out, size_t cap)
+{
+    if (in == NULL || out == NULL || cap < 4u) {
+        return 0;
+    }
+    put_u16(out, in->rms_l);
+    put_u16(out + 2, in->rms_r);
+    return 4;
+}
+
+int dfe_jr_level_parse(const uint8_t *payload, size_t len, dfe_jr_level *out)
+{
+    if (payload == NULL || out == NULL || len < 4u) {
+        return 0;
+    }
+    out->rms_l = get_u16(payload);
+    out->rms_r = get_u16(payload + 2);
+    return 1;
+}

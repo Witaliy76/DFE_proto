@@ -55,6 +55,7 @@ static void add_hex(char *out, size_t cap, const char *key, const uint8_t *p, si
 #include "test_live.h"
 #include "test_control.h"
 #include "test_presets.h"
+#include "test_extras.h"
 
 static void decode_param(const dfe_param_desc *p, unsigned i, char *text, size_t cap)
 {
@@ -127,6 +128,8 @@ static int decode(const vector *v, const uint8_t *p, size_t len,
         rc = decode_control(v->message, p, len, text, cap, re, re_len);
         if (rc >= 0) return rc;
         rc = decode_presets(v->message, p, len, text, cap, re, re_len);
+        if (rc >= 0) return rc;
+        rc = decode_extras(v->message, p, len, text, cap, re, re_len);
         if (rc >= 0) return rc;
     }
     if (strcmp(v->message, "CAPS") == 0) {

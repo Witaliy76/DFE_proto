@@ -155,7 +155,7 @@ Does not increase: repeating the same value, meters, `effective`, the end of a b
 
 ### 3.2. Events
 
-- A change is sent to all sessions, including its author. The event contains `state_revision` and `origin_session_id`.
+- A change is sent to all sessions that receive events (section 2.1), including its author. The event contains `state_revision` and `origin_session_id`.
 - Frequent changes of one parameter may be merged (no more often than once per 20 ms), but the event carries the value at the moment of sending, and the last value always arrives: if the parameter changed before 20 ms had passed since the sent event, the module must send another one with the current value once that time has elapsed. The same applies to block events.
 - State events are not dropped. Meters may be dropped.
 - Read responses and events go into the channel in the order in which the module read and changed the state. The host applies them as they arrive: a later frame is newer.
@@ -340,7 +340,7 @@ The values are those set by the user (target values), not smoothed.
 | by index | `u8 0 \| u16 index \| u32 layout_fp \| f32 value \| TLV` |
 | by id | `u8 1 \| u8 id_len \| id \| f32 value \| TLV` |
 
-TLV: only `0x3E EXPECTED_REVISION` (u32), no more than one. If protocol bit 6 is not declared — UNSUPPORTED. The same applies to `| TLV` in all other host commands except `0x4A`. Any other TLV not allowed for the command, a repeated one or one of the wrong length — BAD_ARG, whether bit 6 is declared or not.
+TLV: only `0x3E EXPECTED_REVISION` (u32), no more than one. If protocol bit 6 is not declared, a command with a valid `0x3E` TLV gets UNSUPPORTED. The same applies to `| TLV` in all other host commands except `0x4A`. A TLV not allowed for the command, a repeated TLV and a TLV of the wrong length (including `0x3E`) — BAD_ARG, whether bit 6 is declared or not.
 
 | Case | Result |
 |---|---|
@@ -348,7 +348,7 @@ TLV: only `0x3E EXPECTED_REVISION` (u32), no more than one. If protocol bit 6 is
 | NaN or Inf; unknown index or id; internal or READ_ONLY parameter; wrong length; extraneous TLV | BAD_ARG |
 | `layout_fp` does not match (by-index form) | STALE_LAYOUT (9) |
 | revision does not match | CONFLICT (6) |
-| module not ready; restoring from memory in progress (by index only) | BUSY |
+| module not ready (both forms); restoring from memory in progress (by-index form only) | BUSY |
 
 ### 10.1. DSP_PARAM
 
@@ -362,7 +362,7 @@ TLV: only `0x3E EXPECTED_REVISION` (u32), no more than one. If protocol bit 6 is
 
 `0x44`: `u16 slot | u8 enabled | u32 layout_fp | TLV` (the same EXPECTED_REVISION). `layout_fp` protects the slot index the same way as the parameter index.
 
-- BAD_ARG: wrong length, `enabled` is neither 0 nor 1, unknown slot, PRESENT = 0, CAN_DISABLE = 0.
+- BAD_ARG: wrong length, `enabled` is neither 0 nor 1, unknown slot, PRESENT = 0, CAN_DISABLE = 0 (for either value of `enabled`).
 - The transition is smooth (20 ms). The block's parameters are not reset.
 - While AUTO_OFF is in effect, ENABLED can be changed; the block will start operating when the automation releases it.
 

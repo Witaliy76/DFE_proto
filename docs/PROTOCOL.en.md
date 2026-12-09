@@ -493,7 +493,7 @@ Record: `u16 index | u16 slot | u8 kind | u8 value_type | f32 min | f32 max | u8
 
 Meter indexes are valid only within a session (§19), the names are permanent. There is no separate stream for AGC2, multiband, limiter or LUFS and there will not be one: all of them arrive in BLOCK_METERS (bit 6), each under its own id. EFFECTIVE (bit 5) stays the stream of effective parameter values, bits 1–4 are reserved (§18, §20).
 
-The table below fixes the ids of the v1.0 reference module chain (`tone`, `agc2`, `multiband`, `limiter`, `out`). The permanent part is the full id; `kind`, `unit`, `min`, `max` and `value_type` are still declared by the module in METER_DESC (§19), and its values prevail. The table gives them as expected values: the remote builds a widget by id and does not have to check `kind`. Values are f32 per §20 (NaN — no data), except the counter.
+The table below fixes the ids of the v1.0 reference module chain (`tone`, `agc2`, `multiband`, `limiter`, `out`). The permanent part is the full id; `kind`, `unit`, `min`, `max` and `value_type` are still declared by the module in METER_DESC (§19), and its values prevail. The table gives them as expected values: the remote builds a widget by id and does not have to check `kind`. Values are f32 per §20 (NaN — no data), except the u32 counter.
 
 | Full id | kind | unit | min…max | Meaning |
 |---|---|---:|---|---|
@@ -505,14 +505,16 @@ The table below fixes the ids of the v1.0 reference module chain (`tone`, `agc2`
 | `multiband.out_1_db` … `multiband.out_6_db` | 1 level | dBFS | −120…0 | band N output |
 | `multiband.gr_1_db` … `multiband.gr_6_db` | 2 reduction | dB | −24…0 | band N gain reduction |
 | `limiter.gr_db` | 2 reduction | dB | −60…0 | limiter gain reduction |
-| `limiter.safety_clips` | 4 counter | — | — | limiter clips, u32 per §20 |
+| `limiter.safety_clips` | 4 counter | — | — | the limiter's internal counter, f32: for display only, not for counting |
+| `limiter.clips_total` | 4 counter | — | — | clips since boot, u32 per §20 — the one the widget uses |
 | `out.lufs_m` | 0 generic | LUFS | −120…0 | momentary loudness, 400 ms |
 | `out.lufs_s` | 0 generic | LUFS | −120…0 | short-term loudness, 3 s |
 | `out.lufs_station` | 0 generic | LUFS | −120…0 | station estimate |
 | `out.station_valid` | 5 flag | — | 0…1 | the station estimate is valid |
 
 - Multiband: the number of bands depends on the `quality` parameter (eco 3, normal 4, hq 6), while the meter list is always 18 and does not change with quality. Bands above the current count are transmitted neutral: input and output −120, reduction 0 — the remote draws them empty instead of losing the widget.
-- The counter `limiter.safety_clips` is declared with `value_type` = 1 (u32) and follows §20: differences modulo 2³², the base is the first value after subscribing or a new `boot_id`.
+- The counter `limiter.clips_total` is declared with `value_type` = 1 (u32) and follows §20: differences modulo 2³², the base is the first value after subscribing or a new `boot_id`. The firmware counts it since boot, not the block: it is announced in the meter list of the `limiter` slot next to the block's own meters, so that a widget finds it by full id.
+- `limiter.safety_clips` is the block's internal counter, it goes as f32 (`value_type` = 0) and is **not** declared as u32. On the ESP32-S3 the float mantissa stops resolving +1 past 2²⁴, so differences cannot be counted from it; the value is fit for display only. For a clip widget the remote uses `limiter.clips_total`.
 - LUFS Integrated (I, integrated over a broadcast) is not transmitted in v1.0: only momentary, short-term and the station estimate exist. A widget must not present the station estimate as I.
 - The part of an id after the dot is permanent; the slot name is a position in the chain (§5). If the firmware named the slot differently, the full id is different: the remote finds a meter by the slot's type_id from BLOCK_DESC (§7) and by the full id, not by index.
 - The `out.norm_*` and `out.night_gain_db` meters are not fixed by this table: their names may still change before v1.0.0.
@@ -535,7 +537,7 @@ The table below fixes the ids of the v1.0 reference module chain (`tone`, `agc2`
 - LEVELS are taken from the output, after volume and mute.
 - The module transmits only the streams the host has subscribed to. Bits 1–4 are not used in versions 1.x; new streams will get bits above 6: their data comes after the known ones, and the host skips it.
 
-**Limiter clip counter** (u32): the module counts clips since boot. After the maximum value, counting restarts from zero, so the host computes differences modulo 2³². A new `boot_id` — counting starts over. The host takes the first value received after connecting or after a new subscription as the base and computes differences starting from the next one. If the host changes an active subscription without unsubscribing, the previous base may be kept.
+**Limiter clip counter**, `limiter.clips_total` (u32): the module counts clips since boot. After the maximum value, counting restarts from zero, so the host computes differences modulo 2³². A new `boot_id` — counting starts over. The host takes the first value received after connecting or after a new subscription as the base and computes differences starting from the next one. If the host changes an active subscription without unsubscribing, the previous base may be kept.
 
 ## 21. Processor load
 

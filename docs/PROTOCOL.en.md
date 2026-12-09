@@ -493,7 +493,7 @@ Record: `u16 index | u16 slot | u8 kind | u8 value_type | f32 min | f32 max | u8
 
 Meter indexes are valid only within a session (§19), the names are permanent. There is no separate stream for AGC2, multiband, limiter or LUFS and there will not be one: all of them arrive in BLOCK_METERS (bit 6), each under its own id. EFFECTIVE (bit 5) stays the stream of effective parameter values, bits 1–4 are reserved (§18, §20).
 
-The table below fixes the ids of the v1.0 reference module chain (`tone`, `agc2`, `multiband`, `limiter`, `out`). `kind`, `unit`, `min`, `max` and `value_type` are declared by the module in METER_DESC; the table gives the expected values so that the remote builds a widget without guessing the meaning from a name. Values are f32 per §20 (NaN — no data), except the counter.
+The table below fixes the ids of the v1.0 reference module chain (`tone`, `agc2`, `multiband`, `limiter`, `out`). The permanent part is the full id; `kind`, `unit`, `min`, `max` and `value_type` are still declared by the module in METER_DESC (§19), and its values prevail. The table gives them as expected values: the remote builds a widget by id and does not have to check `kind`. Values are f32 per §20 (NaN — no data), except the counter.
 
 | Full id | kind | unit | min…max | Meaning |
 |---|---|---:|---|---|

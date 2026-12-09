@@ -4,7 +4,8 @@
 
 Control protocol between a DSP module and its remote or audio source. Used for parameters and meters; audio is not carried.
 
-**Status:** v1.0.0-rc1 — release candidate; the format may still be refined before v1.0.0.
+**Status:** v1.0.0-rc2 — release candidate; the format may still be refined before v1.0.0.
+The only change from rc1 is section 19.1 (stable meter ids): frame formats and message codes are the same.
 
 ## Specification
 - [docs/PROTOCOL.md](docs/PROTOCOL.md) — Russian (primary)

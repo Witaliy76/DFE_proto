@@ -75,6 +75,9 @@ The request is empty. Response, 21 bytes:
 | 13 | session_id | u32 | session number of this channel |
 | 17 | state_revision | u32 | current state revision |
 
+- `max_inflight` — how many host requests on this channel the module accepts at once without a response; the value is at least 2. The host does not keep more requests unanswered (section 4.1).
+- `session_id` is not 0: zero in `origin_session_id` means a change that did not come from a host (section 2.1). The number belongs to the implicit session of this channel and does not change until the channel is lost (section 4.3). Numbers of different sessions are not repeated within one module boot (as in 2.2).
+
 | Bit | Capability | Base level |
 |---:|---|---|
 | 0 | SESSION (explicit sessions) | no |
@@ -150,9 +153,18 @@ SESSION_CLOSE `0x54`: empty payload, response ACK.
 
 ### 3.1. state_revision
 
-u32. Equals 1 after boot. Increases by 1 on every actual change: a parameter value, a block's enable state (including by automation), bypass, volume/mute/balance, the Coordinator auto check boxes and switch, applying a preset.
+u32. Equals 1 after boot. Increases by 1 on every actual change: a parameter value, a block's enable state (including by automation), bypass, volume/mute/balance, the Coordinator auto check boxes and switch, applying a preset (rules below).
 
 Does not increase: repeating the same value, meters, `effective`, the end of a bypass transition. One change visible in two messages (PARAM and VOLUME) increases the revision once.
+
+**Applying a preset** (command `0x56`, section 26, or on the device itself) is a single operation on the state, however many parameters, blocks and check boxes it changes:
+
+- If the apply changed at least one value, `state_revision` increases by exactly 1 for the whole apply, not for each parameter.
+- If nothing changed (everything the preset sets is already so), the revision stays the same.
+- Every successful apply, including one that changed nothing, ends with exactly one STATE_RESYNC with reason 3 (section 3.3). Its `state_revision` is the revision after the apply.
+- The module publishes no intermediate events of the apply: no PARAM, no BLOCK_EVENT, no Coordinator events for individual fields. Only STATE_RESYNC (and PRESET_APPLIED, section 26) reports the apply.
+
+A preset on the remote side (section 12) is applied with ordinary commands; each of them changes the revision under the general rules, as a separate change.
 
 ### 3.2. Events
 
@@ -171,6 +183,8 @@ If the module could not keep all the events (queue overflow) or a lot changed at
 | `0x34` | u32 state_revision |
 | `0x35` | u8 reason: 1 overflow, 2 mass change, 3 preset |
 
+Reason 3 — every successful preset apply, including one that did not change the state: one event per apply (section 3.1).
+
 The host re-reads BLOCK_DESC, STATE, bypass, volume and the Coordinator state.
 
 DSP_SET_VOLUME `0x48` with an empty payload — read the volume, response DSP_VOLUME.
@@ -184,7 +198,7 @@ When the layout changes, the module sends EVENT `0x48 DSP_LAYOUT_CHANGED`: the h
 ### 4.1. Requests
 
 - No more than one outstanding request of each type and no more than `max_inflight` in total. DESC and STATE may be read in parallel.
-- A GET request is answered with its own message; with WANT_ACK the module also sends ACK OK. An error — ACK without the message.
+- A GET request is answered with its own message. A successful GET with WANT_ACK — the response message and ACK OK. An error — only the corresponding ACK with the error code, without the response message. The host matches an ACK to its request by `seq` (section 15).
 
 ### 4.2. Retries
 
@@ -662,7 +676,8 @@ A preset identifier is 16 bytes. CRC32 is the standard one (zlib), for "12345678
 The content is corrupted if a record extends beyond the end, a known type has the wrong length, the slot name is not 1…31 bytes or the id is not 1…63, `enabled` or `on` is not 0/1, `value` is NaN or Inf. The module does not store such a preset and responds to COMMIT with: FAILED.
 
 **Applying:** parameters and blocks that are not in the preset are not changed. Auto check boxes that are absent are cleared; no record 4 — Coordinator is turned off. Volume and bypass are not part of a preset. Whatever is missing in the module is skipped.
-After applying: STATE_RESYNC (reason 3) and EVENT `0x44 PRESET_APPLIED` with TLV `0x36` preset_id and `0x37` u16 "how many were skipped".
+An apply is a single operation on the state (section 3.1): the revision grows by at most 1, and there are no intermediate events.
+After applying: one STATE_RESYNC (reason 3) and EVENT `0x44 PRESET_APPLIED` with TLV `0x36` preset_id and `0x37` u16 "how many were skipped".
 
 ## 27. Reset, stream, volume owner, format
 

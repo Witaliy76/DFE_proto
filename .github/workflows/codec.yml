@@ -1,0 +1,16 @@
+name: DFE protocol codec tests
+
+on:
+  push:
+    branches:
+      - main
+      - feature/d136-persistent-presets
+  pull_request:
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: C99 codec, protocol vectors, D-136 checks
+        run: sh tools/run_tests.sh

@@ -13,6 +13,8 @@ trap 'rm -rf "$out"' EXIT
 python3 tools/gen_vectors.py --check
 $CC $FLAGS codec/dfe_proto.c tests/test_frame.c -o "$out/frame"
 $CC $FLAGS codec/dfe_proto.c codec/dfe_proto_v1.c tests/test_vectors.c -o "$out/vectors"
+$CC $FLAGS codec/dfe_proto.c codec/dfe_proto_v1.c tests/test_d136.c -o "$out/d136"
 "$out/frame"
 "$out/vectors"
+"$out/d136"
 echo "ALL TESTS PASSED"

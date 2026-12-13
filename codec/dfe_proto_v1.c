@@ -2411,7 +2411,7 @@ size_t dfe_preset_store_status_build(const dfe_preset_store_status *in,
                                      uint8_t *out, size_t cap)
 {
     size_t pos = 1u;
-    if (in == NULL || out == NULL || cap < 46u || cap > DFE_PROTO_MAX_PAYLOAD + 46u ||
+    if (in == NULL || out == NULL || cap < 46u ||
         in->preset_id == NULL || !dfe_id_nonzero(in->request_id) ||
         in->operation < DFE_PRESET_STORE_OP_SNAPSHOT ||
         in->operation > DFE_PRESET_STORE_OP_SELECTION ||

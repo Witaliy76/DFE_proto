@@ -3,7 +3,7 @@
 **Decision:** D-136 APPROVED (owner, 2026-12-13).  
 **Protocol basis:** DFE_proto v1.0.0-rc2 (plus clarifications already present on main).  
 **Scope:** use cases and proposed backwards-compatible protocol extension.  
-**Status:** DESIGN ONLY — firmware/codec/vectors not implemented; no protocol release.  
+**Status:** OWNER-APPROVED USE CASES — included in protocol v1.0.0-rc3; wire codec added; firmware/NVS not implemented.  
 **Related:** D-135 (storage sizing), D-085 (safe NVS write windows), SB A.4-2a (do not interrupt).
 
 ## 1. What the owner approved
@@ -132,4 +132,4 @@ Do not change partition table or assert “3 presets fit” without this data. I
 **SB16remote:** optional display/actions; does not implement device durability.  
 **YoRadio Telnet:** not designed here.
 
-This document does not modify firmware, codec, release version, branch queues, or production hardware.
+Publication of this D-136 contract updated the DFE_proto codec and rc3 version metadata. No changes were made to SB16 firmware, NVS, partition table, SB A.4-2a or SBremote.

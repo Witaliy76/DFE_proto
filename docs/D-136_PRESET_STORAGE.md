@@ -93,7 +93,7 @@ Old clients read existing entries and ignore unknown response TLVs (§31). The m
 
 The existing §4.3 states that settings survive reboot. For modules with bit 24, this is satisfied by restoring the last **explicitly saved** active snapshot plus independent persisted volume/balance; arbitrary later SET_PARAM changes do **not** become durable without Save. Other modules continue existing §4.3 policies.
 
-For a device with factory presets, `max_presets` in PRESET_LIST means capacity for **writable user presets**, not number of factory entries; the list may also contain immutable factory entries. The extension publishes writeability.
+For a device with factory presets, retain the existing `max_presets` meaning as the maximum number of addressable presets, including immutable factory entries (up to 6 on SB16). The extension explicitly identifies the three writable user slots; do not silently redefine the legacy field.
 
 ## 7. D-135 gates — NOT VERIFIED
 

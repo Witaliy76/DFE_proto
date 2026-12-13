@@ -1,7 +1,7 @@
 # DFE Protocol v1.0
 
-**Status:** v1.0.0-rc2 — release candidate; the format may still be refined before v1.0.0.
-The only change from rc1 is section 19.1 (stable meter ids): frame formats and message codes are the same.
+**Status:** v1.0.0-rc3 — release candidate for protocol v1.0.
+Compared with rc2, the optional D-136 Save Current (§26.1) extension is specified. The existing base message formats are unchanged; device storage capacity is gated by D-135.
 
 This is a translation. The Russian text [PROTOCOL.md](PROTOCOL.md) is the primary one and prevails if they differ.
 
@@ -261,7 +261,7 @@ A bit means "this build can do this". The host looks at the bits, not at the ver
 | 9 | reserved | 21 | FORMAT |
 | 10 | LOAD | 22 | LEVEL |
 | 11 | LOAD_SLOTS | 23 | METER_DESC |
-| — | — | 24 | PRESET_CAPTURE_PERSIST (D-136, optional; requires bit 15; proposed) |
+| — | — | 24 | PRESET_CAPTURE_PERSIST (D-136, optional; requires bit 15) |
 
 Base level — bits 0–8, 10, 14, 23.
 
@@ -598,7 +598,7 @@ EVENT `0x89`: `u8 code | TLV`. A known TLV of the wrong length or a repeated one
 | 0x48 | DSP_LAYOUT_CHANGED | — | yes |
 | 0x49 | DEVICE_RESTARTING | — | optional |
 | 0x4A | STATE_RESYNC | section 3.3 | yes |
-| 0x4B | PRESET_STORE_STATUS (D-136, proposed) | §26.1 | only with CAPS bit 24 |
+| 0x4B | PRESET_STORE_STATUS (D-136) | §26.1 | only with CAPS bit 24 |
 
 LOG `0x8A`: `u8 level (1 ERROR, 2 WARN) | TLV 0x20 TEXT`. No more than 10 lines per second per channel (a common limit for the whole module is also acceptable); excess lines may be dropped.
 
@@ -682,9 +682,9 @@ The content is corrupted if a record extends beyond the end, a known type has th
 An apply is a single operation on the state (section 3.1): the revision grows by at most 1, and there are no intermediate events.
 After applying: one STATE_RESYNC (reason 3) and EVENT `0x44 PRESET_APPLIED` with TLV `0x36` preset_id and `0x37` u16 "how many were skipped".
 
-### 26.1. D-136 — immutable factory presets, user slots and Save Current (proposed compatible extension)
+### 26.1. D-136 — immutable factory presets, user slots and Save Current (optional rc3 extension)
 
-**Status: PROPOSED, not part of the released `v1.0.0-rc2` tag.** User journeys and decision rationale: [D-136_PRESET_STORAGE.md](D-136_PRESET_STORAGE.md) (Russian-primary use-case record). Codec, golden vectors and firmware do not yet implement this extension. Availability depends on storage sizing D-135.
+**Status: included as an optional capability in the `v1.0.0-rc3` specification.** User journeys: [D-136_PRESET_STORAGE.md](D-136_PRESET_STORAGE.md). Wire codec and targeted tests are included; SB16 firmware has not implemented it. Advertising this capability requires D-135 storage validation.
 
 **SB16 product profile:** `default`, `flat` and `gentle` are three immutable factory presets compiled into firmware. Separately, three writable user slots `User 1`, `User 2` and `User 3` have stable 16-byte IDs and renameable labels. These are **six preset identities**, not three user presets replacing factory presets. Names are not IDs. Factory presets are available via the existing `PRESET_APPLY (0x56)`, but attempts to BEGIN/DELETE/SAVE their IDs return BAD_ARG. `max_presets` retains its existing meaning of the maximum number of addressable presets (up to 6 for SB16, including factory entries). **Only the three user slots are writable**; USER_SLOTS advertises their IDs and occupancy. Immutable factory entries may also appear in the common list. Empty user slots are listed in an additional TLV.
 
@@ -798,6 +798,6 @@ Wrong `kind`, `channel` or number of points in the request — BAD_ARG. A portio
 | `0x58` / `0x59` | SCOPE / DIAGNOSTICS | `0xD7` | METER_DESC |
 | `0x5A` / `0x5B` | AUTO / COORDINATOR | `0xD8` / `0xD9` | PRESET_TRANSFER / PRESET_DATA |
 | `0x5C` / `0x5D` | METER_DESC / PRESET_GET | `0xFE` | ACK |
-| `0x5E` | PRESET_SAVE_CURRENT (D-136, proposed) | `0x89` code `0x4B` | PRESET_STORE_STATUS (D-136, proposed) |
+| `0x5E` | PRESET_SAVE_CURRENT (D-136) | `0x89` code `0x4B` | PRESET_STORE_STATUS (D-136) |
 
-Free: `0x5F`; `0xCE`, `0xCF`, `0xDA`–`0xDF`. `0x5E` and EVENT `0x4B` are proposed for D-136 and not yet implemented/released. Do not assign `0xC9`.
+Free: `0x5F`; `0xCE`, `0xCF`, `0xDA`–`0xDF`. `0x5E` and EVENT `0x4B` are allocated to the optional D-136 extension in rc3; SB16 firmware does not yet support them. Do not assign `0xC9`.

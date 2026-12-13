@@ -2361,6 +2361,193 @@ int dfe_preset_list_parse(const uint8_t *payload, size_t len, dfe_preset_list_he
     return 1;
 }
 
+/* ------------------------------- D-136 optional persistent user presets */
+
+static int dfe_id_nonzero(const uint8_t *id)
+{
+    uint8_t any = 0;
+    if (id == NULL) return 0;
+    for (unsigned i = 0; i < DFE_PRESET_ID_SIZE; i++) any |= id[i];
+    return any != 0;
+}
+
+size_t dfe_preset_save_current_build(const dfe_preset_save_current *in,
+                                     uint8_t *out, size_t cap)
+{
+    size_t pos;
+    if (in == NULL || out == NULL || in->preset_id == NULL ||
+        !dfe_id_nonzero(in->request_id) || in->name.len > DFE_NAME_MAX ||
+        (in->name.len != 0 && in->name.ptr == NULL)) return 0;
+    pos = 33u + (size_t)in->name.len;
+    if (pos > cap || pos > DFE_PROTO_MAX_PAYLOAD) return 0;
+    memcpy(out, in->preset_id, 16u);
+    memcpy(out + 16, in->request_id, 16u);
+    out[32] = in->name.len;
+    if (in->name.len) memcpy(out + 33, in->name.ptr, in->name.len);
+    if (!put_revision_tail(out, cap, &pos, in->has_expected_revision,
+                           in->expected_revision)) return 0;
+    return pos <= DFE_PROTO_MAX_PAYLOAD ? pos : 0;
+}
+
+int dfe_preset_save_current_parse(const uint8_t *payload, size_t len,
+                                  dfe_preset_save_current *out)
+{
+    size_t pos;
+    if (payload == NULL || out == NULL || len < 33u ||
+        len > DFE_PROTO_MAX_PAYLOAD || payload[32] > DFE_NAME_MAX ||
+        !dfe_id_nonzero(payload + 16)) return 0;
+    pos = 33u + (size_t)payload[32];
+    if (pos > len) return 0;
+    memset(out, 0, sizeof(*out));
+    out->preset_id = payload;
+    out->request_id = payload + 16;
+    out->name.ptr = (const char *)(payload + 33);
+    out->name.len = payload[32];
+    return get_revision_tail(payload, len, pos,
+                             &out->has_expected_revision, &out->expected_revision);
+}
+
+size_t dfe_preset_store_status_build(const dfe_preset_store_status *in,
+                                     uint8_t *out, size_t cap)
+{
+    size_t pos = 1u;
+    if (in == NULL || out == NULL || cap < 46u || cap > DFE_PROTO_MAX_PAYLOAD + 46u ||
+        in->preset_id == NULL || !dfe_id_nonzero(in->request_id) ||
+        in->operation < DFE_PRESET_STORE_OP_SNAPSHOT ||
+        in->operation > DFE_PRESET_STORE_OP_SELECTION ||
+        in->phase < DFE_PRESET_STORE_QUEUED ||
+        in->phase > DFE_PRESET_STORE_FAILED ||
+        in->result > DFE_PROTO_RESULT_INTERNAL ||
+        (in->phase != DFE_PRESET_STORE_FAILED && in->result != 0u) ||
+        (in->phase == DFE_PRESET_STORE_FAILED && in->result == 0u)) return 0;
+    out[0] = DFE_EVENT_PRESET_STORE_STATUS;
+    if (!dfe_proto_tlv_put(out, cap, &pos, 0x36u, in->preset_id, 16u) ||
+        !dfe_proto_tlv_put(out, cap, &pos, 0x40u, in->request_id, 16u) ||
+        !dfe_proto_tlv_put(out, cap, &pos, 0x41u, &in->operation, 1u) ||
+        !dfe_proto_tlv_put(out, cap, &pos, 0x42u, &in->phase, 1u) ||
+        !dfe_proto_tlv_put(out, cap, &pos, 0x43u, &in->result, 1u)) return 0;
+    return pos;
+}
+
+int dfe_preset_store_status_parse(const uint8_t *payload, size_t len,
+                                  dfe_preset_store_status *out)
+{
+    dfe_proto_tlv item;
+    size_t pos = 1u;
+    unsigned seen = 0;
+    int rc;
+    if (payload == NULL || out == NULL || len < 46u ||
+        len > DFE_PROTO_MAX_PAYLOAD || payload[0] != DFE_EVENT_PRESET_STORE_STATUS)
+        return 0;
+    memset(out, 0, sizeof(*out));
+    while ((rc = dfe_proto_tlv_next(payload, len, &pos, &item)) == 1) {
+        unsigned bit;
+        size_t expected;
+        if (item.tag != 0x36u && (item.tag < 0x40u || item.tag > 0x43u))
+            continue; /* compatible future EVENT fields */
+        bit = item.tag == 0x36u ? 0u : (unsigned)(item.tag - 0x3Fu);
+        expected = bit <= 1u ? 16u : 1u;
+        if (item.len != expected || (seen & (1u << bit))) return 0;
+        seen |= (1u << bit);
+        switch (item.tag) {
+        case 0x36u: out->preset_id = item.value; break;
+        case 0x40u: out->request_id = item.value; break;
+        case 0x41u: out->operation = item.value[0]; break;
+        case 0x42u: out->phase = item.value[0]; break;
+        case 0x43u: out->result = item.value[0]; break;
+        default: break;
+        }
+    }
+    return rc == 0 && seen == 0x1Fu && dfe_id_nonzero(out->request_id) &&
+           out->operation >= DFE_PRESET_STORE_OP_SNAPSHOT &&
+           out->operation <= DFE_PRESET_STORE_OP_SELECTION &&
+           out->phase >= DFE_PRESET_STORE_QUEUED &&
+           out->phase <= DFE_PRESET_STORE_FAILED &&
+           out->result <= DFE_PROTO_RESULT_INTERNAL &&
+           (out->phase == DFE_PRESET_STORE_FAILED ?
+            out->result != 0u : out->result == 0u);
+}
+
+int dfe_preset_d136_tail_add(const dfe_preset_d136_tail *in,
+                             uint8_t *payload, size_t cap, size_t *pos)
+{
+    size_t p;
+    const size_t need = 2u + DFE_PRESET_D136_SLOTS_BYTES +
+                        2u + DFE_PRESET_D136_ACTIVE_BYTES +
+                        2u + DFE_PRESET_D136_JOB_BYTES +
+                        2u + DFE_PRESET_D136_COMMITTED_BYTES;
+    if (in == NULL || payload == NULL || pos == NULL ||
+        *pos > cap || cap - *pos < need || *pos > DFE_PROTO_MAX_PAYLOAD ||
+        DFE_PROTO_MAX_PAYLOAD - *pos < need ||
+        *pos < DFE_PRESET_LIST_HEADER_SIZE ||
+        get_u16(payload) != 0u ||
+        in->user_slots[0] != 3u || in->last_committed[0] != 3u)
+        return 0;
+    for (unsigned i = 0; i < 3u; i++) {
+        if (in->user_slots[1u + 18u * i] != i + 1u ||
+            in->user_slots[18u + 18u * i] > 1u ||
+            in->last_committed[1u + 21u * i] != i + 1u) return 0;
+    }
+    p = *pos;
+    if (!dfe_proto_tlv_put(payload, cap, &p, 0x40u, in->user_slots,
+                           DFE_PRESET_D136_SLOTS_BYTES) ||
+        !dfe_proto_tlv_put(payload, cap, &p, 0x41u, in->active_state,
+                           DFE_PRESET_D136_ACTIVE_BYTES) ||
+        !dfe_proto_tlv_put(payload, cap, &p, 0x42u, in->last_job,
+                           DFE_PRESET_D136_JOB_BYTES) ||
+        !dfe_proto_tlv_put(payload, cap, &p, 0x43u, in->last_committed,
+                           DFE_PRESET_D136_COMMITTED_BYTES)) return 0;
+    *pos = p;
+    return 1;
+}
+
+int dfe_preset_d136_tail_parse(const uint8_t *payload, size_t len,
+                               dfe_preset_d136_tail *out)
+{
+    dfe_preset_list_header header;
+    dfe_preset_entry entry;
+    dfe_proto_tlv item;
+    size_t pos = DFE_PRESET_LIST_HEADER_SIZE;
+    unsigned seen = 0;
+    int rc;
+    if (payload == NULL || out == NULL || len > DFE_PROTO_MAX_PAYLOAD ||
+        !dfe_preset_list_parse(payload, len, &header) ||
+        header.first_index != 0u) return 0;
+    for (uint16_t i = 0; i < header.count; i++) {
+        if (!dfe_preset_list_next(payload, len, &pos, &entry)) return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    while ((rc = dfe_proto_tlv_next(payload, len, &pos, &item)) == 1) {
+        unsigned bit;
+        size_t expected;
+        uint8_t *dest;
+        if (item.tag < 0x40u || item.tag > 0x43u) continue;
+        bit = (unsigned)item.tag - 0x40u;
+        if (seen & (1u << bit)) return 0;
+        switch (bit) {
+        case 0: expected = DFE_PRESET_D136_SLOTS_BYTES;
+                dest = out->user_slots; break;
+        case 1: expected = DFE_PRESET_D136_ACTIVE_BYTES;
+                dest = out->active_state; break;
+        case 2: expected = DFE_PRESET_D136_JOB_BYTES;
+                dest = out->last_job; break;
+        default: expected = DFE_PRESET_D136_COMMITTED_BYTES;
+                 dest = out->last_committed; break;
+        }
+        if (item.len != expected) return 0;
+        memcpy(dest, item.value, expected);
+        seen |= 1u << bit;
+    }
+    if (rc != 0 || seen != 0xFu ||
+        out->user_slots[0] != 3u || out->last_committed[0] != 3u) return 0;
+    for (unsigned i = 0; i < 3u; i++) {
+        if (out->user_slots[1u + 18u * i] != i + 1u ||
+            out->user_slots[18u + 18u * i] > 1u ||
+            out->last_committed[1u + 21u * i] != i + 1u) return 0;
+    }
+    return 1;
+}
+
 /* ---------------------------------------------------------- preset content */
 
 int dfe_preset_record_add(const dfe_preset_record *r, uint8_t *out, size_t cap, size_t *pos)

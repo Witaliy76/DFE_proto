@@ -213,6 +213,7 @@ When the layout changes, the module sends EVENT `0x48 DSP_LAYOUT_CHANGED`: the h
 - After reconnecting, the host goes through section 1 again and does not keep parameter and meter indexes.
 - The host detects a reboot by a new `boot_id`. EVENT BOOTED also arrives on an ordinary connection, so by itself it does not prove a reboot.
 - The following are retained after a reboot: parameters, volume, block enable state (for slots with PERSISTED = 1), the Coordinator auto check boxes and switch. The global bypass is not retained.
+- **D-136 clarification for devices advertising PRESET_CAPTURE_PERSIST (CAPS bit 24):** DSP parameters/ENABLED/Coordinator are restored from the last explicitly saved active preset; subsequent SET_PARAM changes remain RAM-only. Volume/balance keep the device's separate persistence policy. If the selected active preset was still pending a safe NVS window when power was lost, the previous durably selected preset may be restored. Other devices retain the previous policy.
 
 ## 5. Device model
 
@@ -260,6 +261,7 @@ A bit means "this build can do this". The host looks at the bits, not at the ver
 | 9 | reserved | 21 | FORMAT |
 | 10 | LOAD | 22 | LEVEL |
 | 11 | LOAD_SLOTS | 23 | METER_DESC |
+| — | — | 24 | PRESET_CAPTURE_PERSIST (D-136, optional; requires bit 15; proposed) |
 
 Base level — bits 0–8, 10, 14, 23.
 
@@ -596,6 +598,7 @@ EVENT `0x89`: `u8 code | TLV`. A known TLV of the wrong length or a repeated one
 | 0x48 | DSP_LAYOUT_CHANGED | — | yes |
 | 0x49 | DEVICE_RESTARTING | — | optional |
 | 0x4A | STATE_RESYNC | section 3.3 | yes |
+| 0x4B | PRESET_STORE_STATUS (D-136, proposed) | §26.1 | only with CAPS bit 24 |
 
 LOG `0x8A`: `u8 level (1 ERROR, 2 WARN) | TLV 0x20 TEXT`. No more than 10 lines per second per channel (a common limit for the whole module is also acceptable); excess lines may be dropped.
 
@@ -679,6 +682,60 @@ The content is corrupted if a record extends beyond the end, a known type has th
 An apply is a single operation on the state (section 3.1): the revision grows by at most 1, and there are no intermediate events.
 After applying: one STATE_RESYNC (reason 3) and EVENT `0x44 PRESET_APPLIED` with TLV `0x36` preset_id and `0x37` u16 "how many were skipped".
 
+### 26.1. D-136 — immutable factory presets, user slots and Save Current (proposed compatible extension)
+
+**Status: PROPOSED, not part of the released `v1.0.0-rc2` tag.** User journeys and decision rationale: [D-136_PRESET_STORAGE.md](D-136_PRESET_STORAGE.md) (Russian-primary use-case record). Codec, golden vectors and firmware do not yet implement this extension. Availability depends on storage sizing D-135.
+
+**SB16 product profile:** `default`, `flat` and `gentle` are three immutable factory presets compiled into firmware. Separately, three writable user slots `User 1`, `User 2` and `User 3` have stable 16-byte IDs and renameable labels. These are **six preset identities**, not three user presets replacing factory presets. Names are not IDs. Factory presets are available via the existing `PRESET_APPLY (0x56)`, but attempts to BEGIN/DELETE/SAVE their IDs return BAD_ARG. `max_presets` in PRESET_LIST is the capacity for **writable user presets**; the list may also contain immutable factory entries. Empty user slots are listed in an additional TLV.
+
+**New feature bit:** `DSP_CAPS.feature_bits` bit 24 = `PRESET_CAPTURE_PERSIST`; valid only together with bit 15 `PRESET_STORAGE`. Devices without bit 24 retain rc2 behavior. The original host-upload BEGIN/CHUNK/COMMIT format and synchronous successful COMMIT meaning are unchanged.
+
+**One new request:** `0x5E PRESET_SAVE_CURRENT`, only if bit 24 is advertised, with WANT_ACK:
+`preset_id[16] | request_id[16] | u8 name_len | name (0…31 UTF-8 bytes) | TLV`.
+
+- `preset_id` must identify one of the three writable user slots, never a factory preset. The client-supplied nonzero 16-byte `request_id` identifies this operation and differs from `preset_id`.
+- `name_len = 0` keeps the slot name; a nonempty name renames the slot **only after a successful durable save**. A previously empty slot defaults to `User N`.
+- The only optional TLV is `0x3E EXPECTED_REVISION` (u32), if the corresponding PROTOCOL_INFO feature bit was announced; unknown, duplicate or invalid TLVs give BAD_ARG.
+- After authorization, size and revision checks, the DSP control owner captures **one coherent RAM snapshot** and queues the durable write. Immediate failures such as TOO_LARGE, BUSY, BAD_ARG, UNAUTHORIZED or CONFLICT mean nothing was accepted.
+- **ACK OK means the RAM snapshot was accepted and frozen, NOT that NVS has committed it.** Later SET_PARAM calls cannot change the pending snapshot.
+- Save **does not Apply or change the currently selected active preset**, including Save As while the immutable factory `flat` is active. Selection uses the existing `0x56` separately.
+- `request_id` makes retries idempotent beyond the 8-bit sequence number and its short replay window. Repeating an identical accepted request does not start another Flash write; reusing the token with different contents gives CONFLICT. A second distinct Save while one is pending returns BUSY.
+- Lack of an audio-safe NVS window leaves the operation WAIT_SAFE (not an error). A disconnected remote does not cancel an accepted save. Power loss before durable completion must preserve the previous committed preset.
+
+**New code in the existing EVENT `0x89`:** `0x4B PRESET_STORE_STATUS`. Payload `u8 code=0x4B | TLV`. Required TLVs:
+
+| Tag | Field | Bytes |
+|---|---|---|
+| `0x36` | PRESET_ID | 16 bytes |
+| `0x40` | REQUEST_ID | 16 bytes |
+| `0x41` | OPERATION | u8: 1 SAVE_SNAPSHOT, 2 STORE_ACTIVE_SELECTION |
+| `0x42` | PHASE | u8: 1 QUEUED, 2 WAIT_SAFE, 3 SAVED, 4 FAILED |
+| `0x43` | RESULT | u8 ACK result code; 0 during intermediate phases |
+
+STORE_ACTIVE_SELECTION uses a device-generated REQUEST_ID because the ordinary PRESET_APPLY payload does not contain one. **SAVED** is emitted only after verified durable commit; **FAILED** is an actual error, not merely a long wait. Established sessions receive events according to §2.1; a reconnecting host retrieves status via PRESET_LIST.
+
+**Backwards-compatible tail of PRESET_LIST `0xD3`:** after precisely `count` entries come four TLVs. Legacy readers skip trailing unknown data per §31. For bit-24 devices all four TLVs are required on the first page (`first_index=0`), even for an empty user store. The device limits returned entries so that the entire response stays at most 520 bytes. The TLVs are omitted from later pages.
+
+| Tag | Field | Exact format |
+|---|---|---|
+| `0x40` | USER_SLOTS | `u8 count (=3) | count × (u8 ordinal 1…3 | preset_id[16] | u8 populated 0/1)` (55 bytes) |
+| `0x41` | ACTIVE_STATE | `u8 active_kind | active_id[16] | u8 durable_kind | durable_id[16] | u8 restored_kind | restored_id[16] | u8 dirty | u8 pending_flags | u16 restore_skipped | u32 state_revision` (59 bytes) |
+| `0x42` | LAST_JOB | `u8 operation | u8 phase | u8 result | request_id[16] | preset_id[16]` (35 bytes) |
+| `0x43` | LAST_COMMITTED | `u8 count (=3) | count × (u8 ordinal | request_id[16] | u32 content_crc32)` (64 bytes) |
+
+`kind`: 0 NONE, 1 FACTORY, 2 USER; NONE uses a 16-zero-byte ID. `dirty`: 0 no unsaved change within the current preset's persistence scope, 1 changed, 2 no valid comparison baseline. `pending_flags`: bit 0 snapshot save, bit 1 active-selection save, others zero. A `LAST_JOB` with operation/phase/result=0 and zero IDs means no job in this boot. The last committed `request_id` for each user slot persists alongside its content; this allows checking completion after a reboot. If a later save overwrote that marker, an older operation's outcome can remain UNKNOWN. A client must not blindly retry it.
+
+**Apply and boot restore:**
+
+- `PRESET_APPLY` continues to work for both factory and user IDs, using the existing §3/`STATE_RESYNC`/`PRESET_APPLIED` semantics; it is one logical DSP-state change. No new APPLY message is introduced. The last selected preset identity is persisted separately and deferred according to D-085.
+- `active_*` is the current selection in RAM; `durable_*` is the last verified selection for a future boot; `restored_*` is what the module actually restored on the current boot. Persistent selection must never reference incomplete/corrupt user content.
+- At boot, before publishing ready state, the module restores the last valid committed selection. If missing/corrupt, it uses a safe fallback (SB16: immutable factory `default`) without silently rewriting user flash data.
+- `SAVE_CURRENT` and storage-only changes do not increment `state_revision`. `PRESET_APPLY` increments it at most once and must not emit intermediate per-parameter events. The atomic-apply clarification already exists in §3.1 of the current main branch.
+- Snapshot content remains **preset format 1**: user ENABLED flags, user-writable non-service full parameter IDs (excluding READ_ONLY/VOLATILE), Coordinator checkboxes and switch. Volume/mute/balance, bypass, AUTO_OFF, effective values and meters are excluded. Block order and numeric indexes are not serialized.
+- After a firmware update unknown names/IDs are skipped and reported, new parameters keep current defaults, and values are validated against current ranges. Firmware changes do not automatically rewrite stored user presets.
+
+**D-135 storage gate:** the size of one complete snapshot, all three user copies, NVS overhead, an atomic replacement reserve, max_size, RAM staging and power-failure behavior have **not** been verified. SB16 must not advertise bit 24 before these checks pass. No partition-table changes are made here.
+
 ## 27. Reset, stream, volume owner, format
 
 **Reset, `0x4B` (CAPS 18):** `u32 mask | TLV`. Each bit returns its own part to the default values: 0 parameters, 1 block enable states, 2 Coordinator auto check boxes, 3 Coordinator switch, 4 volume, mute, balance. An unknown bit or 0 — BAD_ARG. Then STATE_RESYNC (reason 2). The device identifier, network settings, presets and counters are not affected.
@@ -741,5 +798,6 @@ Wrong `kind`, `channel` or number of points in the request — BAD_ARG. A portio
 | `0x58` / `0x59` | SCOPE / DIAGNOSTICS | `0xD7` | METER_DESC |
 | `0x5A` / `0x5B` | AUTO / COORDINATOR | `0xD8` / `0xD9` | PRESET_TRANSFER / PRESET_DATA |
 | `0x5C` / `0x5D` | METER_DESC / PRESET_GET | `0xFE` | ACK |
+| `0x5E` | PRESET_SAVE_CURRENT (D-136, proposed) | `0x89` code `0x4B` | PRESET_STORE_STATUS (D-136, proposed) |
 
-Free: `0x5E`, `0x5F`; `0xCE`, `0xCF`, `0xDA`–`0xDF`. Do not assign `0xC9`.
+Free: `0x5F`; `0xCE`, `0xCF`, `0xDA`–`0xDF`. `0x5E` and EVENT `0x4B` are proposed for D-136 and not yet implemented/released. Do not assign `0xC9`.

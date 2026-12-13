@@ -542,6 +542,7 @@ int16_t dfe_eq_curve_point(const uint8_t *payload, unsigned i);
 #define DFE_EVENT_FORMAT_CHANGED 0x41u
 #define DFE_EVENT_PRESET_APPLIED 0x44u
 #define DFE_EVENT_STATE_RESYNC 0x4Au
+#define DFE_EVENT_PRESET_STORE_STATUS 0x4Bu /* D-136; optional CAPS bit 24 */
 
 typedef struct {
     uint8_t code;
@@ -698,6 +699,8 @@ int dfe_format_parse(const uint8_t *payload, size_t len, dfe_format *out);
 #define DFE_MSG_PRESET_LIST 0xD3u
 #define DFE_MSG_PRESET_TRANSFER 0xD8u
 #define DFE_MSG_PRESET_DATA 0xD9u
+#define DFE_MSG_PRESET_SAVE_CURRENT 0x5Eu /* D-136; optional CAPS bit 24 */
+#define DFE_CAP_PRESET_CAPTURE_PERSIST (1u << 24) /* requires PRESET_STORAGE bit 15 */
 
 #define DFE_PRESET_ID_SIZE 16u
 #define DFE_PRESET_FORMAT 1u
@@ -785,6 +788,71 @@ int dfe_preset_list_add(const dfe_preset_entry *entry, uint8_t *out, size_t cap,
 void dfe_preset_list_set_left(uint8_t *out, uint16_t left);
 int dfe_preset_list_parse(const uint8_t *payload, size_t len, dfe_preset_list_header *out);
 int dfe_preset_list_next(const uint8_t *payload, size_t len, size_t *pos, dfe_preset_entry *out);
+
+/* D-136: SB16 can capture the current DSP state to a writable preset.
+   This is independent of host-upload BEGIN/CHUNK/COMMIT and changes none
+   of their ACK semantics. The device must gate it on CAPS bit 24.
+   request_id is a nonzero 16-byte idempotency key (not the preset_id).
+   The codec parses wire format; ACL, factory ID protection, D-085 scheduling
+   and durability are enforced by the device owner, not by this library. */
+typedef struct {
+    const uint8_t *preset_id;  /* 16 bytes */
+    const uint8_t *request_id; /* 16 bytes, not all zero */
+    dfe_str name;              /* 0..31 bytes; empty keeps existing name */
+    uint8_t has_expected_revision;
+    uint32_t expected_revision;
+} dfe_preset_save_current;
+
+size_t dfe_preset_save_current_build(const dfe_preset_save_current *in,
+                                     uint8_t *out, size_t cap);
+int dfe_preset_save_current_parse(const uint8_t *payload, size_t len,
+                                  dfe_preset_save_current *out);
+
+/* EVENT code 0x4B. Terminal SAVED confirms the NVS transaction.
+   QUEUED/WAIT_SAFE only confirm progress, not durable storage. */
+#define DFE_PRESET_STORE_OP_SNAPSHOT 1u
+#define DFE_PRESET_STORE_OP_SELECTION 2u
+#define DFE_PRESET_STORE_QUEUED 1u
+#define DFE_PRESET_STORE_WAIT_SAFE 2u
+#define DFE_PRESET_STORE_SAVED 3u
+#define DFE_PRESET_STORE_FAILED 4u
+
+typedef struct {
+    const uint8_t *preset_id;  /* 16 bytes */
+    const uint8_t *request_id; /* 16 bytes */
+    uint8_t operation;         /* 1..2 */
+    uint8_t phase;             /* 1..4 */
+    uint8_t result;            /* ACK result: 0 while queued/waiting */
+} dfe_preset_store_status;
+
+size_t dfe_preset_store_status_build(const dfe_preset_store_status *in,
+                                     uint8_t *out, size_t cap);
+int dfe_preset_store_status_parse(const uint8_t *payload, size_t len,
+                                  dfe_preset_store_status *out);
+
+/* PRESET_LIST optional TLV tail (after exactly 'count' entries). Fixed
+   wire sizes below are for three user slots, the D-136 SB16 profile.
+   Existing list header and records remain backwards compatible.
+   A device supporting a different number of writable slots must define
+   its own profile before advertising the D-136 extension. */
+#define DFE_PRESET_D136_SLOTS_BYTES 55u
+#define DFE_PRESET_D136_ACTIVE_BYTES 59u
+#define DFE_PRESET_D136_JOB_BYTES 35u
+#define DFE_PRESET_D136_COMMITTED_BYTES 64u
+typedef struct {
+    uint8_t user_slots[DFE_PRESET_D136_SLOTS_BYTES];
+    uint8_t active_state[DFE_PRESET_D136_ACTIVE_BYTES];
+    uint8_t last_job[DFE_PRESET_D136_JOB_BYTES];
+    uint8_t last_committed[DFE_PRESET_D136_COMMITTED_BYTES];
+} dfe_preset_d136_tail;
+
+/* Parse strict D-136 fields after the list records; unknown TLVs are
+   skipped per protocol §31. Valid only on the first list page. */
+int dfe_preset_d136_tail_parse(const uint8_t *payload, size_t len,
+                               dfe_preset_d136_tail *out);
+/* Appends four TLVs at *pos without disturbing the pre-existing entries. */
+int dfe_preset_d136_tail_add(const dfe_preset_d136_tail *in,
+                             uint8_t *payload, size_t cap, size_t *pos);
 
 /* ---- preset content (not a message: the bytes sent in chunks) ---- */
 

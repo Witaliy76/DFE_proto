@@ -4,11 +4,12 @@
 
 Control protocol between a DSP module and its remote or audio source. Used for parameters and meters; audio is not carried.
 
-**Status:** v1.0.0-rc2 — release candidate; the format may still be refined before v1.0.0.
-The only change from rc1 is section 19.1 (stable meter ids): frame formats and message codes are the same.
+**Status:** v1.0.0-rc3 — release candidate for the v1.0 control protocol.
+Compared with rc2, rc3 adds the optional D-136 persistent user-preset control extension (CAPS bit 24, Save Current and storage status), while retaining existing message formats and behavior. Hardware storage capacity still requires the separate D-135 measurement.
 
 ## Specification
 - [docs/PROTOCOL.md](docs/PROTOCOL.md) — Russian (primary)
+- [docs/D-136_PRESET_STORAGE.md](docs/D-136_PRESET_STORAGE.md) — SB16 factory + user preset use cases
 - [docs/PROTOCOL.en.md](docs/PROTOCOL.en.md) — English
 
 ## License
@@ -23,7 +24,7 @@ Copyright (c) 2026 Witaliy76.
 - `vectors/` — golden vectors (JSON), shared by every implementation
 - `tests/`, `tools/` — tests and the vector generator
 
-The codec covers every message of version 1.0.
+The C99 codec covers the base protocol and the optional D-136 wire structures. It does not implement SB16's storage engine or guarantee that three full snapshots fit in 16 KiB.
 
 ## Using the codec in another project
 Copy all files of `codec/`, including `VERSION`, from a release tag and do not

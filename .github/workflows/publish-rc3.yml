@@ -1,0 +1,34 @@
+name: Publish v1.0.0-rc3 prerelease
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/publish-rc3.yml
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm RC3 source version
+        run: test "$(cat codec/VERSION)" = "1.0.0-rc3"
+      - name: Recheck C99 codec and golden vectors before publishing
+        run: sh tools/run_tests.sh
+      - name: Publish RC3 release and tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.0.0-rc3 >/dev/null 2>&1; then
+            echo "v1.0.0-rc3 already exists; not overwriting it."
+            exit 0
+          fi
+          gh release create v1.0.0-rc3 \
+            --target "$GITHUB_SHA" \
+            --title "DFE Protocol v1.0.0-rc3" \
+            --notes-file docs/RELEASE_NOTES_RC3.md \
+            --prerelease

@@ -885,6 +885,9 @@ uint32_t dfe_crc32(uint32_t crc, const void *data, size_t len);
 #define DFE_MSG_SCOPE 0xC7u
 #define DFE_MSG_DIAGNOSTICS 0xD4u
 
+#define DFE_SCOPE_CHANNEL_PAIR 3u
+#define DFE_CAP_SCOPE_PAIR (1u << 25)
+
 #define DFE_DIAG_COUNT 14u
 #define DFE_DIAG_SIZE (DFE_DIAG_COUNT * 4u)
 #define DFE_DIAG_NO_DATA 0xFFFFFFFFu

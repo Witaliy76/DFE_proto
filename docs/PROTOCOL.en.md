@@ -1,7 +1,7 @@
 # DFE Protocol v1.0
 
-**Status:** v1.0.0-rc3 — release candidate for protocol v1.0.
-Compared with rc2, the optional D-136 Save Current (§26.1) extension is specified. The existing base message formats are unchanged; device storage capacity is gated by D-135.
+**Status:** v1.0.0-rc4 — release candidate for protocol v1.0.
+Compared with rc3, synchronized L/R SCOPE pair (`channel = 3`, CAPS bit 25 `SCOPE_PAIR`) is added. Independent of bit 17. Base message formats are unchanged.
 
 This is a translation. The Russian text [PROTOCOL.md](PROTOCOL.md) is the primary one and prevails if they differ.
 
@@ -262,8 +262,11 @@ A bit means "this build can do this". The host looks at the bits, not at the ver
 | 10 | LOAD | 22 | LEVEL |
 | 11 | LOAD_SLOTS | 23 | METER_DESC |
 | — | — | 24 | PRESET_CAPTURE_PERSIST (D-136, optional; requires bit 15) |
+| — | — | 25 | SCOPE_PAIR |
 
 Base level — bits 0–8, 10, 14, 23.
+
+A device with bit 25 but not bit 17 accepts only SCOPE requests with `kind = 1` and `channel = 3`; for other otherwise-valid SCOPE requests it replies UNSUPPORTED with WANT_ACK, otherwise silence.
 
 ## 7. Block list
 
@@ -752,12 +755,17 @@ STORE_ACTIVE_SELECTION uses a device-generated REQUEST_ID because the ordinary P
 Request `0x59` is empty. Response `0xD4`, 14 × u32 in order: uptime_s, rx_frames_ok, crc_errors, length_errors, overlong_errors, escape_errors, tx_dropped, rx_overflows, tx_overflows, audio_overload_count, free_heap_bytes, min_free_heap_bytes, last_process_us, peak_process_us.
 No data — `0xFFFFFFFF`. The request does not reset anything.
 
-## 29. Waveform and spectrum (CAPS 17)
+## 29. Waveform and spectrum (CAPS 17 and 25)
 
-Request `0x58`: `u8 kind (1 waveform, 2 spectrum) | u8 channel (0 left, 1 right, 2 sum) | u16 points (1…1024)`.
+Request `0x58`: `u8 kind (1 waveform, 2 spectrum) | u8 channel (0 left, 1 right, 2 sum, 3 synchronized L/R pair) | u16 points`.
+For channels 0, 1, 2: `points` from 1 to 1024. For `channel = 3` (`SCOPE_PAIR`, bit 25): only `kind = 1`; response `encoding` is always 1; `points` even from 2 to 1024 (counts i16 samples, not pairs).
+
 Response `0xC7`, in portions: `u16 capture_id | u8 kind | u8 channel | u8 encoding | u8 flags | u32 rate_hz | u16 total_points | u16 first_point | u16 point_count | u16 data_len | data`.
 encoding: 1 — i16 samples; 2 — i16 in hundredths of a dB, points evenly spaced from 0 to rate/2. flags bit 0 — last portion.
-Wrong `kind`, `channel` or number of points in the request — BAD_ARG. A portion is corrupted if there is less data than `data_len`, `first_point + point_count` is greater than `total_points`, or for encoding 1 and 2 `data_len` is not equal to `2 × point_count`.
+
+For `channel = 3`, data are i16 LE: L₀, R₀, L₁, R₁, … `total_points`, `first_point`, and `point_count` count i16 samples (even for a pair); L and R of one pair are from the same instant. `rate_hz` is the **pair** rate after device decimation, rounded down; `total_points` may be less than requested if the device limit is lower. Sample scale: value / 32768 = full-scale fraction, range −32768…32767.
+
+Wrong `kind`, `channel` or number of points in the request — BAD_ARG. A portion is corrupted if there is less data than `data_len`, `first_point + point_count` is greater than `total_points`, for `channel = 3` if pair rules above are violated, or for encoding 1 and 2 `data_len` is not equal to `2 × point_count`.
 
 ## 30. Security
 

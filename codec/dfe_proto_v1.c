@@ -2723,10 +2723,25 @@ int dfe_diagnostics_parse(const uint8_t *payload, size_t len, dfe_diagnostics *o
     return 1;
 }
 
+static int scope_pair_points_valid(uint16_t points)
+{
+    return points >= 2u && points <= DFE_SCOPE_POINTS_MAX && (points & 1u) == 0u;
+}
+
 static int scope_request_valid(const dfe_scope_request *r)
 {
-    return r->kind >= 1u && r->kind <= 2u && r->channel <= 2u &&
-           r->points >= 1u && r->points <= DFE_SCOPE_POINTS_MAX;
+    if (r->kind < 1u || r->kind > 2u || r->points < 1u || r->points > DFE_SCOPE_POINTS_MAX) {
+        return 0;
+    }
+    if (r->channel == DFE_SCOPE_CHANNEL_PAIR) {
+        return r->kind == 1u && scope_pair_points_valid(r->points);
+    }
+    return r->channel <= 2u;
+}
+
+static int scope_pair_counts_even(uint16_t n)
+{
+    return (n & 1u) == 0u;
 }
 
 size_t dfe_scope_request_build(const dfe_scope_request *in, uint8_t *out, size_t cap)
@@ -2756,6 +2771,13 @@ static int scope_valid(const dfe_scope *s)
 {
     if ((uint32_t)s->first_point + s->point_count > s->total_points) {
         return 0;
+    }
+    if (s->channel == DFE_SCOPE_CHANNEL_PAIR) {
+        return s->kind == 1u && s->encoding == 1u &&
+               scope_pair_counts_even(s->total_points) &&
+               scope_pair_counts_even(s->first_point) &&
+               scope_pair_counts_even(s->point_count) &&
+               (uint32_t)s->data_len == 2u * (uint32_t)s->point_count;
     }
     return (s->encoding != 1u && s->encoding != 2u) ||
            (uint32_t)s->data_len == 2u * (uint32_t)s->point_count;

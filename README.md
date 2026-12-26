@@ -4,8 +4,8 @@
 
 Control protocol between a DSP module and its remote or audio source. Used for parameters and meters; audio is not carried.
 
-**Status:** v1.0.0-rc3 — release candidate for the v1.0 control protocol.
-Compared with rc2, rc3 adds the optional D-136 persistent user-preset control extension (CAPS bit 24, Save Current and storage status), while retaining existing message formats and behavior. Hardware storage capacity still requires the separate D-135 measurement.
+**Status:** v1.0.0-rc4 — release candidate for the v1.0 control protocol.
+Compared with rc3, rc4 adds one optional extension: a synchronized L/R sample pair in SCOPE (CAPS bit 25). Existing messages are unchanged. History: [CHANGELOG.md](CHANGELOG.md).
 
 ## Specification
 - [docs/PROTOCOL.md](docs/PROTOCOL.md) — Russian (primary)

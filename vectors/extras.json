@@ -108,6 +108,22 @@
    }
   },
   {
+   "name": "get_scope_pair",
+   "message": "GET_SCOPE",
+   "type": 88,
+   "flags": 0,
+   "seq": 51,
+   "payload": "01038000",
+   "frame": "c0580033040001038000788ec0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "kind": 1,
+    "channel": 3,
+    "points": 128
+   }
+  },
+  {
    "name": "get_scope_kind_0",
    "message": "GET_SCOPE",
    "type": 88,
@@ -139,6 +155,42 @@
    "seq": 51,
    "payload": "01030100",
    "frame": "c0580033040001030100d1a6c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "get_scope_pair_kind_2",
+   "message": "GET_SCOPE",
+   "type": 88,
+   "flags": 0,
+   "seq": 51,
+   "payload": "02038000",
+   "frame": "c0580033040002038000a415c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "get_scope_pair_odd_points",
+   "message": "GET_SCOPE",
+   "type": 88,
+   "flags": 0,
+   "seq": 51,
+   "payload": "01037f00",
+   "frame": "c0580033040001037f00878dc0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "get_scope_channel_4",
+   "message": "GET_SCOPE",
+   "type": 88,
+   "flags": 0,
+   "seq": 51,
+   "payload": "01048000",
+   "frame": "c0580033040001048000e80bc0",
    "valid": false,
    "canonical": false,
    "fields": {}
@@ -269,6 +321,41 @@
    "seq": 51,
    "payload": "09000100010144ac000005000200030006",
    "frame": "c0c70033110009000100010144ac0000050002000300064fb8c0",
+   "valid": false,
+   "canonical": false,
+   "fields": {}
+  },
+  {
+   "name": "scope_pair",
+   "message": "SCOPE",
+   "type": 199,
+   "flags": 0,
+   "seq": 51,
+   "payload": "0a0001030101c40a000004000000040008000080ff7f0000ffff",
+   "frame": "c0c700331a000a0001030101c40a000004000000040008000080ff7f0000ffff18d6c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "capture_id": 10,
+    "kind": 1,
+    "channel": 3,
+    "encoding": 1,
+    "flags": 1,
+    "rate_hz": 2756,
+    "total_points": 4,
+    "first_point": 0,
+    "point_count": 4,
+    "data": "0080ff7f0000ffff"
+   }
+  },
+  {
+   "name": "scope_pair_odd_point_count",
+   "message": "SCOPE",
+   "type": 199,
+   "flags": 0,
+   "seq": 51,
+   "payload": "0a0001030101c40a000004000000030006000080ff7f0000",
+   "frame": "c0c7003318000a0001030101c40a000004000000030006000080ff7f0000a0cfc0",
    "valid": false,
    "canonical": false,
    "fields": {}

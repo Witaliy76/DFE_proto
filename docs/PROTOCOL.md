@@ -1,7 +1,7 @@
 # Протокол DFE v1.0
 
-**Статус:** v1.0.0-rc3 — релиз-кандидат протокола v1.0.
-По сравнению с rc2 добавлено необязательное D-136 (§26.1) для самостоятельного сохранения пользовательских пресетов. Базовый формат сообщений не изменён. Поддержка на железе зависит от D-135.
+**Статус:** v1.0.0-rc4 — релиз-кандидат протокола v1.0.
+По сравнению с rc3 добавлена синхронная пара L/R в SCOPE (`channel = 3`, CAPS bit 25 `SCOPE_PAIR`). Не зависит от bit 17. Базовый формат сообщений не изменён.
 
 Это основной текст. Перевод на английский: [PROTOCOL.en.md](PROTOCOL.en.md). При расхождении верен русский текст.
 
@@ -262,8 +262,11 @@ DSP_SET_VOLUME `0x48` с пустым payload — чтение громкост�
 | 10 | LOAD | 22 | LEVEL |
 | 11 | LOAD_SLOTS | 23 | METER_DESC |
 | — | — | 24 | PRESET_CAPTURE_PERSIST (D-136, optional; requires bit 15) |
+| — | — | 25 | SCOPE_PAIR |
 
 Базовый уровень — биты 0–8, 10, 14, 23.
+
+Устройство с bit 25 без bit 17 принимает только запрос SCOPE с `kind = 1` и `channel = 3`; на остальные допустимые запросы SCOPE при WANT_ACK отвечает UNSUPPORTED, иначе молчит.
 
 ## 7. Список блоков
 
@@ -752,12 +755,17 @@ BAD_ARG: единица у настройки без AUTO_CAPABLE (тогда н
 Запрос `0x59` пустой. Ответ `0xD4`, 14 × u32 по порядку: uptime_s, rx_frames_ok, crc_errors, length_errors, overlong_errors, escape_errors, tx_dropped, rx_overflows, tx_overflows, audio_overload_count, free_heap_bytes, min_free_heap_bytes, last_process_us, peak_process_us.
 Нет данных — `0xFFFFFFFF`. Запрос ничего не обнуляет.
 
-## 29. Осциллограмма и спектр (CAPS 17)
+## 29. Осциллограмма и спектр (CAPS 17 и 25)
 
-Запрос `0x58`: `u8 kind (1 осциллограмма, 2 спектр) | u8 channel (0 левый, 1 правый, 2 сумма) | u16 points (1…1024)`.
+Запрос `0x58`: `u8 kind (1 осциллограмма, 2 спектр) | u8 channel (0 левый, 1 правый, 2 сумма, 3 синхронная пара L/R) | u16 points`.
+Для `channel` 0, 1, 2: `points` от 1 до 1024. Для `channel = 3` (`SCOPE_PAIR`, bit 25): только `kind = 1`, `encoding` в ответе всегда 1, `points` чётное от 2 до 1024 (считает отсчёты i16, не пары).
+
 Ответ `0xC7`, порциями: `u16 capture_id | u8 kind | u8 channel | u8 encoding | u8 flags | u32 rate_hz | u16 total_points | u16 first_point | u16 point_count | u16 data_len | data`.
 encoding: 1 — отсчёты i16; 2 — i16 в сотых дБ, точки равномерно от 0 до rate/2. flags бит 0 — последняя порция.
-Неверный `kind`, `channel` или число точек в запросе — BAD_ARG. Порция повреждена, если данных меньше `data_len`, `first_point + point_count` больше `total_points` или для encoding 1 и 2 `data_len` не равна `2 × point_count`.
+
+Для `channel = 3` данные i16 LE: L₀, R₀, L₁, R₁, … `total_points`, `first_point`, `point_count` считают отсчёты i16 (для пары чётные); L и R одной пары взяты в один момент. `rate_hz` — частота **пар** после прореживания модуля, округлённая вниз; `total_points` может быть меньше запрошенного, если предел модуля меньше. Масштаб отсчёта: значение / 32768 = доля полной шкалы, диапазон −32768…32767.
+
+Неверный `kind`, `channel` или число точек в запросе — BAD_ARG. Порция повреждена, если данных меньше `data_len`, `first_point + point_count` больше `total_points`, для `channel = 3` при нарушении правил пары выше, или для encoding 1 и 2 `data_len` не равна `2 × point_count`.
 
 ## 30. Безопасность
 

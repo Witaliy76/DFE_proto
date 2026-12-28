@@ -741,9 +741,14 @@ def final():
         return struct.pack("<BBH", kind, channel, points)
 
     good("get_scope", "GET_SCOPE", 0x58, request(2, 2, 512), dict(kind=2, channel=2, points=512))
+    good("get_scope_pair", "GET_SCOPE", 0x58, request(1, 3, 128),
+         dict(kind=1, channel=3, points=128))
     bad("get_scope_kind_0", "GET_SCOPE", 0x58, request(0, 0, 1))
     bad("get_scope_kind_3", "GET_SCOPE", 0x58, request(3, 0, 1))
     bad("get_scope_channel_3", "GET_SCOPE", 0x58, request(1, 3, 1))
+    bad("get_scope_pair_kind_2", "GET_SCOPE", 0x58, request(2, 3, 128))
+    bad("get_scope_pair_odd_points", "GET_SCOPE", 0x58, request(1, 3, 127))
+    bad("get_scope_channel_4", "GET_SCOPE", 0x58, request(1, 4, 128))
     bad("get_scope_zero_points", "GET_SCOPE", 0x58, request(1, 0, 0))
     bad("get_scope_1025_points", "GET_SCOPE", 0x58, request(1, 0, 1025))
     bad("get_scope_long", "GET_SCOPE", 0x58, request(1, 0, 1) + b"\0")
@@ -762,6 +767,19 @@ def final():
     bad("scope_data_len_wrong", "SCOPE", 0xC7, scope(1, 5, 2, 3, samples[:-2]))
     bad("scope_beyond_total", "SCOPE", 0xC7, scope(1, 4, 2, 3, samples))
     bad("scope_header_cut", "SCOPE", 0xC7, scope(1, 5, 2, 3, samples)[:17])
+
+    def scope_ch(channel, encoding, total, first, count, data, capture_id=9, kind=1, rate_hz=44100):
+        return struct.pack("<HBBBBIHHHH", capture_id, kind, channel, encoding, 1, rate_hz, total,
+                           first, count, len(data)) + data
+
+    pair_samples = struct.pack("<hhhh", -32768, 32767, 0, -1)
+    base_pair = dict(capture_id=10, kind=1, channel=3, encoding=1, flags=1, rate_hz=2756,
+                     total_points=4, first_point=0, point_count=4)
+    good("scope_pair", "SCOPE", 0xC7, scope_ch(3, 1, 4, 0, 4, pair_samples, capture_id=10,
+                                                rate_hz=2756),
+         dict(base_pair, data=pair_samples.hex()))
+    bad("scope_pair_odd_point_count", "SCOPE", 0xC7,
+        scope_ch(3, 1, 4, 0, 3, pair_samples[:6], capture_id=10, rate_hz=2756))
 
     # jRadio
     good("jr_set_volume", "JR_SET_VOLUME", 0x08, bytes([127]), dict(volume=127))

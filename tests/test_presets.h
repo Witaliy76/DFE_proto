@@ -91,6 +91,39 @@ static int decode_presets(const char *name, const uint8_t *p, size_t len,
         if (!dfe_preset_delete_parse(p, len, &id)) return 0;
         ID(id);
         *re_len = dfe_preset_delete_build(id, re, max);
+    } else if (IS("PRESET_SAVE_CURRENT")) {
+        dfe_preset_save_current m;
+        if (!dfe_preset_save_current_parse(p, len, &m)) return 0;
+        ID(m.preset_id);
+        add_hex(text, cap, "request_id", m.request_id, 16);
+        if (m.name.len) add_str(text, cap, "name", m.name);
+        if (m.has_expected_revision) NUM(m, expected_revision);
+        if (m.has_save_mode) NUM(m, save_mode);
+        *re_len = dfe_preset_save_current_build(&m, re, max);
+    } else if (IS("EXTENSION")) {
+        dfe_extension m;
+        if (!dfe_extension_parse(p, len, &m)) return 0;
+        NUM(m, section); NUM(m, action);
+        if (m.data_len) add_hex(text, cap, "data", m.data, m.data_len);
+        re[0] = m.section;
+        re[1] = m.action;
+        memcpy(re + 2, m.data, m.data_len);
+        *re_len = 2u + m.data_len;
+    } else if (IS("PRESET_MANAGE")) {
+        dfe_preset_manage m;
+        if (!dfe_preset_manage_parse(p, len, &m)) return 0;
+        NUM(m, action); ID(m.preset_id);
+        add_hex(text, cap, "request_id", m.request_id, 16);
+        if (m.name.len) add_str(text, cap, "name", m.name);
+        if (m.has_save_mode) NUM(m, save_mode);
+        *re_len = dfe_preset_manage_build(&m, re, max);
+    } else if (IS("PRESET_STORE_STATUS")) {
+        dfe_preset_store_status m;
+        if (!dfe_preset_store_status_parse(p, len, &m)) return 0;
+        ID(m.preset_id);
+        add_hex(text, cap, "request_id", m.request_id, 16);
+        NUM(m, operation); NUM(m, phase); NUM(m, result);
+        *re_len = dfe_preset_store_status_build(&m, re, max);
     } else {
         return -1;
     }

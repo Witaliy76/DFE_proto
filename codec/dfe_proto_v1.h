@@ -701,6 +701,8 @@ int dfe_format_parse(const uint8_t *payload, size_t len, dfe_format *out);
 #define DFE_MSG_PRESET_DATA 0xD9u
 #define DFE_MSG_PRESET_SAVE_CURRENT 0x5Eu /* D-136; optional CAPS bit 24 */
 #define DFE_CAP_PRESET_CAPTURE_PERSIST (1u << 24) /* requires PRESET_STORAGE bit 15 */
+#define DFE_CAP_PRESET_MANAGE (1u << 26)          /* rename, delete; requires bit 24 */
+#define DFE_CAP_PRESET_SAVE_NOW (1u << 27)        /* SAVE_MODE; requires bit 24 */
 
 #define DFE_PRESET_ID_SIZE 16u
 #define DFE_PRESET_FORMAT 1u
@@ -801,7 +803,15 @@ typedef struct {
     dfe_str name;              /* 0..31 bytes; empty keeps existing name */
     uint8_t has_expected_revision;
     uint32_t expected_revision;
+    uint8_t has_save_mode; /* send only to a device with CAPS bit 27 */
+    uint8_t save_mode;     /* DFE_PRESET_SAVE_*; 0 when absent */
 } dfe_preset_save_current;
+
+/* SAVE_MODE: when the device writes. 0 waits for a pause; 1 fades the sound
+   out, writes, verifies and fades it back in. */
+#define DFE_TAG_PRESET_SAVE_MODE 0x44u
+#define DFE_PRESET_SAVE_IN_PAUSE 0u
+#define DFE_PRESET_SAVE_NOW 1u
 
 size_t dfe_preset_save_current_build(const dfe_preset_save_current *in,
                                      uint8_t *out, size_t cap);
@@ -812,6 +822,8 @@ int dfe_preset_save_current_parse(const uint8_t *payload, size_t len,
    QUEUED/WAIT_SAFE only confirm progress, not durable storage. */
 #define DFE_PRESET_STORE_OP_SNAPSHOT 1u
 #define DFE_PRESET_STORE_OP_SELECTION 2u
+#define DFE_PRESET_STORE_OP_RENAME 3u /* CAPS bit 26; the rc4 codec rejects 3 and 4 */
+#define DFE_PRESET_STORE_OP_DELETE 4u
 #define DFE_PRESET_STORE_QUEUED 1u
 #define DFE_PRESET_STORE_WAIT_SAFE 2u
 #define DFE_PRESET_STORE_SAVED 3u
@@ -820,7 +832,7 @@ int dfe_preset_save_current_parse(const uint8_t *payload, size_t len,
 typedef struct {
     const uint8_t *preset_id;  /* 16 bytes */
     const uint8_t *request_id; /* 16 bytes */
-    uint8_t operation;         /* 1..2 */
+    uint8_t operation;         /* 1..4 */
     uint8_t phase;             /* 1..4 */
     uint8_t result;            /* ACK result: 0 while queued/waiting */
 } dfe_preset_store_status;
@@ -829,6 +841,41 @@ size_t dfe_preset_store_status_build(const dfe_preset_store_status *in,
                                      uint8_t *out, size_t cap);
 int dfe_preset_store_status_parse(const uint8_t *payload, size_t len,
                                   dfe_preset_store_status *out);
+
+/* Common extension request: u8 section | u8 action | data. A device answers
+   UNSUPPORTED to a section or action it does not know, so read this header
+   first and only then parse the data (failure: BAD_ARG). */
+#define DFE_MSG_EXTENSION 0x5Fu
+#define DFE_EXT_SECTION_CALIBRATION 1u /* reserved, D-182 */
+#define DFE_EXT_SECTION_PRESETS 2u     /* CAPS bit 26 */
+#define DFE_EXT_HEADER_SIZE 2u
+
+typedef struct {
+    uint8_t section;
+    uint8_t action;
+    const uint8_t *data;
+    size_t data_len;
+} dfe_extension;
+
+int dfe_extension_parse(const uint8_t *payload, size_t len, dfe_extension *out);
+
+/* Section 2. The result arrives as EVENT 0x4B with operation 3 or 4. */
+#define DFE_PRESET_MANAGE_RENAME 1u
+#define DFE_PRESET_MANAGE_DELETE 2u
+
+typedef struct {
+    uint8_t action;            /* DFE_PRESET_MANAGE_* */
+    const uint8_t *preset_id;  /* 16 bytes */
+    const uint8_t *request_id; /* 16 bytes, not all zero */
+    dfe_str name;              /* RENAME: 1..31 bytes; DELETE: empty.
+                                  UTF-8 and control bytes are checked by the device */
+    uint8_t has_save_mode;     /* send only to a device with CAPS bit 27 */
+    uint8_t save_mode;         /* DFE_PRESET_SAVE_*; 0 when absent */
+} dfe_preset_manage;
+
+/* Whole 0x5F payload, header included. */
+size_t dfe_preset_manage_build(const dfe_preset_manage *in, uint8_t *out, size_t cap);
+int dfe_preset_manage_parse(const uint8_t *payload, size_t len, dfe_preset_manage *out);
 
 /* PRESET_LIST optional TLV tail (after exactly 'count' entries). Fixed
    wire sizes below are for three user slots, the D-136 SB16 profile.

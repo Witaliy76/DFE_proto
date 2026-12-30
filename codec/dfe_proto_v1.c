@@ -2371,6 +2371,38 @@ static int dfe_id_nonzero(const uint8_t *id)
     return any != 0;
 }
 
+/* Tail of a preset write: SAVE_MODE at most once, EXPECTED_REVISION at most
+   once and only where the caller accepts it (has_revision != NULL). */
+static int get_preset_write_tail(const uint8_t *p, size_t len, size_t pos,
+                                 uint8_t *has_revision, uint32_t *revision,
+                                 uint8_t *has_mode, uint8_t *mode)
+{
+    dfe_proto_tlv item;
+    int rc;
+
+    while ((rc = dfe_proto_tlv_next(p, len, &pos, &item)) == 1) {
+        if (item.tag == DFE_TAG_EXPECTED_REVISION && has_revision != NULL) {
+            if (item.len != 4u || *has_revision) return 0;
+            *has_revision = 1;
+            *revision = get_u32(item.value);
+        } else if (item.tag == DFE_TAG_PRESET_SAVE_MODE) {
+            if (item.len != 1u || *has_mode || item.value[0] > DFE_PRESET_SAVE_NOW) return 0;
+            *has_mode = 1;
+            *mode = item.value[0];
+        } else {
+            return 0;
+        }
+    }
+    return rc == 0;
+}
+
+static int put_save_mode(uint8_t *out, size_t cap, size_t *pos, uint8_t has, uint8_t mode)
+{
+    if (!has) return 1;
+    return mode <= DFE_PRESET_SAVE_NOW &&
+           dfe_proto_tlv_put(out, cap, pos, DFE_TAG_PRESET_SAVE_MODE, &mode, 1u);
+}
+
 size_t dfe_preset_save_current_build(const dfe_preset_save_current *in,
                                      uint8_t *out, size_t cap)
 {
@@ -2385,7 +2417,8 @@ size_t dfe_preset_save_current_build(const dfe_preset_save_current *in,
     out[32] = in->name.len;
     if (in->name.len) memcpy(out + 33, in->name.ptr, in->name.len);
     if (!put_revision_tail(out, cap, &pos, in->has_expected_revision,
-                           in->expected_revision)) return 0;
+                           in->expected_revision) ||
+        !put_save_mode(out, cap, &pos, in->has_save_mode, in->save_mode)) return 0;
     return pos <= DFE_PROTO_MAX_PAYLOAD ? pos : 0;
 }
 
@@ -2403,8 +2436,67 @@ int dfe_preset_save_current_parse(const uint8_t *payload, size_t len,
     out->request_id = payload + 16;
     out->name.ptr = (const char *)(payload + 33);
     out->name.len = payload[32];
-    return get_revision_tail(payload, len, pos,
-                             &out->has_expected_revision, &out->expected_revision);
+    return get_preset_write_tail(payload, len, pos,
+                                 &out->has_expected_revision, &out->expected_revision,
+                                 &out->has_save_mode, &out->save_mode);
+}
+
+int dfe_extension_parse(const uint8_t *payload, size_t len, dfe_extension *out)
+{
+    if (payload == NULL || out == NULL || len < DFE_EXT_HEADER_SIZE ||
+        len > DFE_PROTO_MAX_PAYLOAD) return 0;
+    out->section = payload[0];
+    out->action = payload[1];
+    out->data = payload + DFE_EXT_HEADER_SIZE;
+    out->data_len = len - DFE_EXT_HEADER_SIZE;
+    return 1;
+}
+
+size_t dfe_preset_manage_build(const dfe_preset_manage *in, uint8_t *out, size_t cap)
+{
+    size_t pos = DFE_EXT_HEADER_SIZE + 32u;
+    int rename;
+
+    if (in == NULL || out == NULL || in->preset_id == NULL || !dfe_id_nonzero(in->request_id) ||
+        (in->action != DFE_PRESET_MANAGE_RENAME && in->action != DFE_PRESET_MANAGE_DELETE)) return 0;
+    rename = in->action == DFE_PRESET_MANAGE_RENAME;
+    if (rename ? in->name.ptr == NULL || in->name.len < 1u || in->name.len > DFE_NAME_MAX
+               : in->name.len != 0u) return 0;
+    if (cap < pos + (rename ? 1u + (size_t)in->name.len : 0u)) return 0;
+    out[0] = DFE_EXT_SECTION_PRESETS;
+    out[1] = in->action;
+    memcpy(out + 2, in->preset_id, 16u);
+    memcpy(out + 18, in->request_id, 16u);
+    if (rename) {
+        out[pos] = in->name.len;
+        memcpy(out + pos + 1u, in->name.ptr, in->name.len);
+        pos += 1u + (size_t)in->name.len;
+    }
+    return put_save_mode(out, cap, &pos, in->has_save_mode, in->save_mode) ? pos : 0;
+}
+
+int dfe_preset_manage_parse(const uint8_t *payload, size_t len, dfe_preset_manage *out)
+{
+    dfe_extension ext;
+    size_t pos = DFE_EXT_HEADER_SIZE + 32u;
+
+    if (out == NULL || !dfe_extension_parse(payload, len, &ext) ||
+        ext.section != DFE_EXT_SECTION_PRESETS ||
+        (ext.action != DFE_PRESET_MANAGE_RENAME && ext.action != DFE_PRESET_MANAGE_DELETE) ||
+        len < pos || !dfe_id_nonzero(payload + 18)) return 0;
+    memset(out, 0, sizeof(*out));
+    out->action = ext.action;
+    out->preset_id = payload + 2;
+    out->request_id = payload + 18;
+    if (ext.action == DFE_PRESET_MANAGE_RENAME) {
+        if (len < pos + 1u || payload[pos] < 1u || payload[pos] > DFE_NAME_MAX ||
+            len - pos - 1u < payload[pos]) return 0;
+        out->name.ptr = (const char *)(payload + pos + 1u);
+        out->name.len = payload[pos];
+        pos += 1u + (size_t)out->name.len;
+    }
+    return get_preset_write_tail(payload, len, pos, NULL, NULL,
+                                 &out->has_save_mode, &out->save_mode);
 }
 
 size_t dfe_preset_store_status_build(const dfe_preset_store_status *in,
@@ -2414,7 +2506,7 @@ size_t dfe_preset_store_status_build(const dfe_preset_store_status *in,
     if (in == NULL || out == NULL || cap < 46u ||
         in->preset_id == NULL || !dfe_id_nonzero(in->request_id) ||
         in->operation < DFE_PRESET_STORE_OP_SNAPSHOT ||
-        in->operation > DFE_PRESET_STORE_OP_SELECTION ||
+        in->operation > DFE_PRESET_STORE_OP_DELETE ||
         in->phase < DFE_PRESET_STORE_QUEUED ||
         in->phase > DFE_PRESET_STORE_FAILED ||
         in->result > DFE_PROTO_RESULT_INTERNAL ||
@@ -2460,7 +2552,7 @@ int dfe_preset_store_status_parse(const uint8_t *payload, size_t len,
     }
     return rc == 0 && seen == 0x1Fu && dfe_id_nonzero(out->request_id) &&
            out->operation >= DFE_PRESET_STORE_OP_SNAPSHOT &&
-           out->operation <= DFE_PRESET_STORE_OP_SELECTION &&
+           out->operation <= DFE_PRESET_STORE_OP_DELETE &&
            out->phase >= DFE_PRESET_STORE_QUEUED &&
            out->phase <= DFE_PRESET_STORE_FAILED &&
            out->result <= DFE_PROTO_RESULT_INTERNAL &&

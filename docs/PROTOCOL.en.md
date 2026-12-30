@@ -800,11 +800,13 @@ The "now" mode:
 | save, rename, upload or delete a factory preset | BAD_ARG |
 | an ID that is not known | NOT_FOUND |
 | apply, read, rename or delete an empty slot | NOT_FOUND |
-| another write is not finished, including one waiting for a pause | BUSY |
+| another save, rename or delete is not finished, including one waiting for a pause | BUSY |
 | COMMIT or `0x57` outside a safe window | BUSY, repeat in a pause |
 | no write permission | UNAUTHORIZED |
 | revision mismatch; the same `request_id` with different content | CONFLICT |
 | a memory error after the request was accepted | event with phase FAILED |
+
+Why the "now" mode gets BUSY: the module holds one frozen snapshot. A second one would need another preset copy in memory and rules for which write wins, while the earlier request has already been accepted and must not be lost. A pending store of the active selection (OPERATION 2) does not block a request. The host shows the user the reason: in PRESET_LIST, `pending_flags` bit 0 and LAST_JOB in phase WAIT_SAFE mean that the earlier operation is waiting for a pause.
 
 **Compatibility.** The rc4 codec accepts `0x5E` without SAVE_MODE and a list with LAST_JOB 3 or 4, but drops event `0x4B` with OPERATION 3 or 4: an old remote sees the result the next time it reads the list.
 

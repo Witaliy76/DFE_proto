@@ -3,7 +3,7 @@
 **Decision:** D-136 APPROVED (owner, 2026-12-13).  
 **Protocol basis:** DFE_proto v1.0.0-rc2 (plus clarifications already present on main).  
 **Scope:** use cases and proposed backwards-compatible protocol extension.  
-**Status:** OWNER-APPROVED USE CASES — included in protocol v1.0.0-rc3; wire codec added; firmware/NVS not implemented.  
+**Status:** OWNER-APPROVED USE CASES — included in protocol v1.0.0-rc3; wire codec added; implemented in SB16 starting with trial firmware 0.4.97.  
 **Related:** D-135 (storage sizing), D-085 (safe NVS write windows), SB A.4-2a (do not interrupt).
 
 ## 1. What the owner approved
@@ -41,7 +41,7 @@ The module is authoritative. The remote is optional; a future YoRadio client can
 
 **UC9 — Firmware updates:** Full IDs, not parameter/slot indices, identify saved content. Missing parameters are skipped; new parameters use current firmware defaults; compatible values are validated/clamped via the DSP contracts. A firmware update must not silently overwrite old user presets.
 
-**UC10 — Independent volume:** Volume/balance retain their separate existing persistence policy; mute is handled by the product’s boot policy. General bypass and live Coordinator effective values are not in user snapshots.
+**UC10 — Independent volume:** Volume/balance retain their separate existing persistence policy; mute is handled by the product’s boot policy. General bypass and live Coordinator effective values are not in user snapshots. Night mode (`out.night_*`) is also kept separately, like volume (since rc5, D-193).
 
 ## 3. Captured snapshot contents (preset content format 1)
 
@@ -51,7 +51,7 @@ Use the existing records from §26 (no format version bump):
 - type 3: Coordinator AUTO_CAPABLE checkboxes;
 - type 4: Coordinator global switch.
 
-Do not store UI-side indexes, `layout_fp`, measured effective values, meter history, temporary DSP state, volume/mute/balance or global bypass in a user preset.
+Do not store UI-side indexes, `layout_fp`, measured effective values, meter history, temporary DSP state, volume/mute/balance, `out.night_*` (since rc5) or global bypass in a user preset.
 
 A snapshot is a single logical read at the DSP control-owner boundary. A state revision guard is optional if the device advertises EXPECTED_REVISION.
 
@@ -71,7 +71,9 @@ A snapshot is a single logical read at the DSP control-owner boundary. A state r
 - TLV 0x42: most recent save job token/status;
 - TLV 0x43: last committed save request tokens/CRC per user slot.
 
-Old clients read existing entries and ignore unknown response TLVs (§31). The module must keep every response ≤520 bytes; status TLVs belong to the initial page and must be complete when advertised. The exact byte layouts and size proofs are in the draft spec branch (§26.1).
+Old clients read existing entries and ignore unknown response TLVs (§31). The module must keep every response ≤520 bytes; status TLVs belong to the initial page and must be complete when advertised. The exact byte layouts and size proofs are in PROTOCOL §26.1.
+
+**Since rc5:** rename and delete through `0x5F` section 2 (CAPS bit 26), store operations 3 and 4, and `0x44 SAVE_MODE` for writing right away (CAPS bit 27). Rules: PROTOCOL §26.2.
 
 **No new message is needed for APPLY:** factory and user preset IDs use the existing `0x56 PRESET_APPLY`. Factory entries are read-only and Delete/overwrite must be rejected.
 
@@ -97,6 +99,8 @@ For a device with factory presets, retain the existing `max_presets` meaning as 
 
 ## 7. D-135 gates — NOT VERIFIED
 
+**Update, 2026-12-31:** SB16 enlarged `dspcfg` to 256 KB and keeps every user preset in two copies (D-193). The text below is the state at the D-136 decision.
+
 The separate NVS partition `dspcfg` is 0x4000 bytes (16 KiB) at offset 0x10000, according to the given SB baseline. No measured size accounting has been supplied here.
 
 Before claiming support for three durable user slots, D-135 must prove:
@@ -110,7 +114,7 @@ Before claiming support for three durable user slots, D-135 must prove:
 
 Do not change partition table or assert “3 presets fit” without this data. If impossible, do not announce feature bit 24.
 
-## 8. Required checks (not executed)
+## 8. Required checks (list of 2026-12-13)
 
 1. Old rc2 codec decodes existing messages exactly as before; new unsupported command gets UNSUPPORTED.
 2. New PRESET_LIST tail is ignored by legacy reader and parsed strictly by new reader.

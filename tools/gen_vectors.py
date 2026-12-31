@@ -713,6 +713,98 @@ def presets():
     return out
 
 
+def presets_rc5():
+    """Added after rc4: save mode, 0x5F section 2, store operations 3 and 4."""
+    out = []
+    add = make_adder(out)
+    pid = bytes(range(0x10, 0x20))
+    rid = bytes(range(0x20, 0x30))
+    ids = dict(preset_id=pid.hex(), request_id=rid.hex())
+    rev = struct.pack("<BBI", 0x3E, 4, 7)
+    now, pause = b"\x44\x01\x01", b"\x44\x01\x00"
+    rus = "Я" * 15  # 30 bytes
+
+    def good(name, message, mtype, payload, fields, flags=1, canonical=True):
+        add(name, message, mtype, 61, payload, fields=fields, flags=flags, canonical=canonical)
+
+    def bad(name, message, mtype, payload):
+        add(name, message, mtype, 61, payload, valid=False)
+
+    sp = pid + rid + short_str("Evening")
+    sf = dict(ids, name="Evening")
+    save = ("PRESET_SAVE_CURRENT", 0x5E)
+    good("save_current", *save, sp, sf)
+    good("save_current_now", *save, sp + now, dict(sf, save_mode=1))
+    good("save_current_in_pause", *save, sp + pause, dict(sf, save_mode=0))
+    good("save_current_revision_now", *save, sp + rev + now,
+         dict(sf, expected_revision=7, save_mode=1))
+    good("save_current_now_revision", *save, sp + now + rev,
+         dict(sf, expected_revision=7, save_mode=1), canonical=False)
+    good("save_current_keep_name_now", *save, pid + rid + b"\0" + now, dict(ids, save_mode=1))
+    bad("save_current_mode_2", *save, sp + b"\x44\x01\x02")
+    bad("save_current_mode_twice", *save, sp + now + now)
+    bad("save_current_mode_empty", *save, sp + b"\x44\x00")
+    bad("save_current_mode_long", *save, sp + b"\x44\x02\x01\x00")
+    bad("save_current_mode_cut", *save, sp + now[:-1])
+    bad("save_current_unknown_tag", *save, sp + b"\x45\x01\x01")
+
+    ext = ("EXTENSION", 0x5F)
+    good("extension_unknown_section", *ext, b"\x09\x07xyz",
+         dict(section=9, action=7, data=b"xyz".hex()))
+    good("extension_unknown_action", *ext, b"\x02\x09", dict(section=2, action=9))
+    bad("extension_cut", *ext, b"\x02")
+
+    man = ("PRESET_MANAGE", 0x5F)
+    rename, delete = b"\x02\x01" + pid + rid, b"\x02\x02" + pid + rid
+    good("preset_rename", *man, rename + short_str("Evening"), dict(sf, action=1))
+    good("preset_rename_now", *man, rename + short_str("Evening") + now,
+         dict(sf, action=1, save_mode=1))
+    good("preset_rename_31_bytes", *man, rename + short_str("n" * 31),
+         dict(ids, action=1, name="n" * 31))
+    good("preset_rename_15_russian", *man, rename + short_str(rus), dict(ids, action=1, name=rus))
+    bad("preset_rename_32_bytes", *man, rename + b"\x20" + b"n" * 32)
+    bad("preset_rename_empty", *man, rename + b"\0")
+    bad("preset_rename_no_name", *man, rename)
+    bad("preset_rename_name_cut", *man, rename + short_str("Evening")[:-1])
+    bad("preset_rename_revision", *man, rename + short_str("Evening") + rev)
+    bad("preset_rename_mode_2", *man, rename + short_str("Evening") + b"\x44\x01\x02")
+    bad("preset_rename_zero_request", *man, b"\x02\x01" + pid + bytes(16) + short_str("a"))
+    good("preset_delete_user", *man, delete, dict(ids, action=2))
+    good("preset_delete_user_now", *man, delete + now, dict(ids, action=2, save_mode=1))
+    bad("preset_delete_user_mode_twice", *man, delete + now + now)
+    bad("preset_delete_user_cut", *man, delete[:-1])
+    bad("preset_manage_other_section", *man, b"\x01\x02" + pid + rid)
+    bad("preset_manage_other_action", *man, b"\x02\x03" + pid + rid)
+
+    def status(op, phase, result):
+        return (b"\x4b\x36\x10" + pid + b"\x40\x10" + rid +
+                bytes([0x41, 1, op, 0x42, 1, phase, 0x43, 1, result]))
+
+    ev = ("PRESET_STORE_STATUS", 0x89)
+    for name, op, phase, result in (
+            ("store_snapshot_saved", 1, 3, 0), ("store_selection_waits", 2, 2, 0),
+            ("store_rename_saved", 3, 3, 0), ("store_delete_queued", 4, 1, 0),
+            ("store_delete_failed", 4, 4, 4)):
+        good(name, *ev, status(op, phase, result),
+             dict(ids, operation=op, phase=phase, result=result), flags=0)
+    bad("store_operation_0", *ev, status(0, 3, 0))
+    bad("store_operation_5", *ev, status(5, 3, 0))
+    bad("store_saved_with_error", *ev, status(3, 3, 4))
+
+    # list whose LAST_JOB carries the new operations: no records, then the four TLVs
+    slot = [bytes([i + 1]) + bytes([0x50 + i] * 16) for i in range(3)]
+    slots = b"\x03" + b"".join(s + b"\x00" for s in slot)
+    active = bytes(59)
+    committed = b"\x03" + b"".join(bytes([i + 1]) + bytes(20) for i in range(3))
+    for name, op in (("preset_list_job_rename", 3), ("preset_list_job_delete", 4)):
+        job = bytes([op, 3, 0]) + rid + pid
+        tail = b"".join(bytes([tag, len(d)]) + d for tag, d in
+                        ((0x40, slots), (0x41, active), (0x42, job), (0x43, committed)))
+        good(name, "PRESET_LIST", 0xD3, struct.pack("<HHHIH", 0, 0, 0, 4096, 6) + tail,
+             dict(first_index=0, left=0, max_size=4096, max_presets=6), flags=0, canonical=False)
+    return out
+
+
 def final():
     out = []
     add = make_adder(out)
@@ -844,7 +936,7 @@ def render_header(vs):
 
 
 def main():
-    sets = {"handshake": handshake(), "blocks": blocks(), "params": params(), "live": live(), "control": control(), "presets": presets(), "extras": final()}
+    sets = {"handshake": handshake(), "blocks": blocks(), "params": params(), "live": live(), "control": control(), "presets": presets(), "extras": final(), "presets_rc5": presets_rc5()}
     vs = [v for group in sets.values() for v in group]
     assert len({v["name"] for v in vs}) == len(vs)
     assert crc16(b"123456789") == 0x29B1

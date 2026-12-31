@@ -689,7 +689,7 @@ After applying: one STATE_RESYNC (reason 3) and EVENT `0x44 PRESET_APPLIED` with
 
 ### 26.1. D-136 — immutable factory presets, user slots and Save Current (optional rc3 extension)
 
-**Status: included as an optional capability in the `v1.0.0-rc3` specification.** User journeys: [D-136_PRESET_STORAGE.md](D-136_PRESET_STORAGE.md). Wire codec and targeted tests are included; SB16 firmware has not implemented it. Advertising this capability requires D-135 storage validation.
+**Status: included as an optional capability in the `v1.0.0-rc3` specification.** User journeys: [D-136_PRESET_STORAGE.md](D-136_PRESET_STORAGE.md). Wire codec and targeted tests are included; SB16 implements it starting with trial firmware 0.4.97; released 0.4.0 does not advertise bit 24.
 
 **SB16 product profile:** `default`, `flat` and `gentle` are three immutable factory presets compiled into firmware. Separately, three writable user slots `User 1`, `User 2` and `User 3` have stable 16-byte IDs and renameable labels. These are **six preset identities**, not three user presets replacing factory presets. Names are not IDs. Factory presets are available via the existing `PRESET_APPLY (0x56)`, but attempts to BEGIN/DELETE/SAVE their IDs return BAD_ARG. `max_presets` retains its existing meaning of the maximum number of addressable presets (up to 6 for SB16, including factory entries). **Only the three user slots are writable**; USER_SLOTS advertises their IDs and occupancy. Immutable factory entries may also appear in the common list. Empty user slots are listed in an additional TLV.
 
@@ -739,11 +739,11 @@ STORE_ACTIVE_SELECTION uses a device-generated REQUEST_ID because the ordinary P
 - Snapshot content remains **preset format 1**: user ENABLED flags, user-writable non-service full parameter IDs (excluding READ_ONLY/VOLATILE), Coordinator checkboxes and switch. Volume/mute/balance, `out.night_*`, bypass, AUTO_OFF, effective values and meters are excluded. Block order and numeric indexes are not serialized.
 - After a firmware update unknown names/IDs are skipped and reported, new parameters get current defaults, new blocks are disabled (§26.2), and values are validated against current ranges. Firmware changes do not automatically rewrite stored user presets.
 
-**D-135 storage gate:** the size of one complete snapshot, all three user copies, NVS overhead, an atomic replacement reserve, max_size, RAM staging and power-failure behavior have **not** been verified. SB16 must not advertise bit 24 before these checks pass. No partition-table changes are made here.
+**Storage in SB16 (D-135, D-193):** the `dspcfg` partition was enlarged from 16 to 256 KB. Preset content is at most 8192 bytes and every user preset is kept in two copies. An interrupted write was checked by simulation on a computer. Firmware with the old 16 KB partition does not advertise bit 24.
 
 ### 26.2. User preset rules, rename, delete and "save now" (rc5 draft)
 
-**Status: draft, not released.** The rules are approved by the owner (D-193, D-196); basis: [PROPOSAL_RC5_PRESETS.md](PROPOSAL_RC5_PRESETS.md) (in Russian). The codec and vectors exist; SB16 firmware does not implement this.
+**Status: draft, not released.** The rules are approved by the owner (D-193, D-196); basis: [PROPOSAL_RC5_PRESETS.md](PROPOSAL_RC5_PRESETS.md) (in Russian). The codec and vectors exist. SB16 implements this starting with trial firmware 0.4.97; released 0.4.0 does not advertise bits 24, 26 and 27.
 
 > In simple words: an old preset does not turn on blocks that did not exist when it was saved. Night mode does not depend on the preset. A user preset can be renamed and deleted. It can be written in a pause or right away; in the latter case the sound disappears for a short time.
 
@@ -880,4 +880,4 @@ Wrong `kind`, `channel` or number of points in the request — BAD_ARG. A portio
 | `0x5E` | PRESET_SAVE_CURRENT (D-136) | `0x89` code `0x4B` | PRESET_STORE_STATUS (D-136) |
 | `0x5F` | EXTENSION (rc5 draft, §26.2) | | |
 
-Free: `0xCE`, `0xCF`, `0xDA`–`0xDF`. `0x5E` and EVENT `0x4B` are allocated to the optional D-136 extension in rc3; SB16 firmware does not yet support them. Do not assign `0xC9`.
+Free: `0xCE`, `0xCF`, `0xDA`–`0xDF`. `0x5E` and EVENT `0x4B` are allocated to the optional D-136 extension in rc3. Do not assign `0xC9`.

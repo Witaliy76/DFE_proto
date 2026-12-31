@@ -1,6 +1,6 @@
 # DFE Protocol v1.0
 
-**Status:** v1.0.0-rc4 — release candidate for protocol v1.0.
+**Status:** v1.0.0-rc5 — release candidate for protocol v1.0.
 Compared with rc3, synchronized L/R SCOPE pair (`channel = 3`, CAPS bit 25 `SCOPE_PAIR`) is added. Independent of bit 17. Base message formats are unchanged.
 
 This is a translation. The Russian text [PROTOCOL.md](PROTOCOL.md) is the primary one and prevails if they differ.
@@ -263,8 +263,8 @@ A bit means "this build can do this". The host looks at the bits, not at the ver
 | 11 | LOAD_SLOTS | 23 | METER_DESC |
 | — | — | 24 | PRESET_CAPTURE_PERSIST (D-136, optional; requires bit 15) |
 | — | — | 25 | SCOPE_PAIR |
-| — | — | 26 | PRESET_MANAGE (rc5 draft, §26.2; requires bit 24) |
-| — | — | 27 | PRESET_SAVE_NOW (rc5 draft, §26.2; requires bit 24) |
+| — | — | 26 | PRESET_MANAGE (since rc5, §26.2; requires bit 24) |
+| — | — | 27 | PRESET_SAVE_NOW (since rc5, §26.2; requires bit 24) |
 
 Base level — bits 0–8, 10, 14, 23.
 
@@ -393,7 +393,7 @@ Instead of `enabled`, the flags byte from section 7 is transmitted. No more ofte
 
 ## 12. Preset on the remote side
 
-A preset stores the block enable states by slot name, values by full id, the Coordinator auto check boxes and its switch. It is applied with ordinary commands: on BUSY the host waits; at least 20 ms between commands. Whatever is missing in the module, the remote skips and shows as a list. The remote neither writes `out.night_*` to a preset nor sends them when applying one (rc5 draft).
+A preset stores the block enable states by slot name, values by full id, the Coordinator auto check boxes and its switch. It is applied with ordinary commands: on BUSY the host waits; at least 20 ms between commands. Whatever is missing in the module, the remote skips and shows as a list. The remote neither writes `out.night_*` to a preset nor sends them when applying one (since rc5).
 
 ## 13. layout_fp fingerprint
 
@@ -683,7 +683,7 @@ A preset identifier is 16 bytes. CRC32 is the standard one (zlib), for "12345678
 
 The content is corrupted if a record extends beyond the end, a known type has the wrong length, the slot name is not 1…31 bytes or the id is not 1…63, `enabled` or `on` is not 0/1, `value` is NaN or Inf. The module does not store such a preset and responds to COMMIT with: FAILED.
 
-**Applying:** parameters and blocks that are not in the preset are not changed; devices with CAPS bit 24 follow the rule of §26.2 (rc5 draft). Auto check boxes that are absent are cleared; no record 4 — Coordinator is turned off. Volume and bypass are not part of a preset. Whatever is missing in the module is skipped.
+**Applying:** parameters and blocks that are not in the preset are not changed; devices with CAPS bit 24 follow the rule of §26.2 (since rc5). Auto check boxes that are absent are cleared; no record 4 — Coordinator is turned off. Volume and bypass are not part of a preset. Whatever is missing in the module is skipped.
 An apply is a single operation on the state (section 3.1): the revision grows by at most 1, and there are no intermediate events.
 After applying: one STATE_RESYNC (reason 3) and EVENT `0x44 PRESET_APPLIED` with TLV `0x36` preset_id and `0x37` u16 "how many were skipped".
 
@@ -741,9 +741,9 @@ STORE_ACTIVE_SELECTION uses a device-generated REQUEST_ID because the ordinary P
 
 **Storage in SB16 (D-135, D-193):** the `dspcfg` partition was enlarged from 16 to 256 KB. Preset content is at most 8192 bytes and every user preset is kept in two copies. An interrupted write was checked by simulation on a computer. Firmware with the old 16 KB partition does not advertise bit 24.
 
-### 26.2. User preset rules, rename, delete and "save now" (rc5 draft)
+### 26.2. User preset rules, rename, delete and "save now"
 
-**Status: draft, not released.** The rules are approved by the owner (D-193, D-196); basis: [PROPOSAL_RC5_PRESETS.md](PROPOSAL_RC5_PRESETS.md) (in Russian). The codec and vectors exist. SB16 implements this starting with trial firmware 0.4.97; released 0.4.0 does not advertise bits 24, 26 and 27.
+**Status: included as an optional capability in the `v1.0.0-rc5` specification.** The rules are approved by the owner (D-193, D-196); basis: [PROPOSAL_RC5_PRESETS.md](PROPOSAL_RC5_PRESETS.md) (in Russian). The codec and vectors exist. SB16 implements this starting with trial firmware 0.4.97; released 0.4.0 does not advertise bits 24, 26 and 27.
 
 > In simple words: an old preset does not turn on blocks that did not exist when it was saved. Night mode does not depend on the preset. A user preset can be renamed and deleted. It can be written in a pause or right away; in the latter case the sound disappears for a short time.
 
@@ -878,6 +878,6 @@ Wrong `kind`, `channel` or number of points in the request — BAD_ARG. A portio
 | `0x5A` / `0x5B` | AUTO / COORDINATOR | `0xD8` / `0xD9` | PRESET_TRANSFER / PRESET_DATA |
 | `0x5C` / `0x5D` | METER_DESC / PRESET_GET | `0xFE` | ACK |
 | `0x5E` | PRESET_SAVE_CURRENT (D-136) | `0x89` code `0x4B` | PRESET_STORE_STATUS (D-136) |
-| `0x5F` | EXTENSION (rc5 draft, §26.2) | | |
+| `0x5F` | EXTENSION (since rc5, §26.2) | | |
 
 Free: `0xCE`, `0xCF`, `0xDA`–`0xDF`. `0x5E` and EVENT `0x4B` are allocated to the optional D-136 extension in rc3. Do not assign `0xC9`.

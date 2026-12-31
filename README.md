@@ -4,8 +4,8 @@
 
 Control protocol between a DSP module and its remote or audio source. Used for parameters and meters; audio is not carried.
 
-**Status:** v1.0.0-rc4 — release candidate for the v1.0 control protocol.
-Compared with rc3, rc4 adds one optional extension: a synchronized L/R sample pair in SCOPE (CAPS bit 25). Existing messages are unchanged. History: [CHANGELOG.md](CHANGELOG.md).
+**Status:** v1.0.0-rc5 — release candidate for the v1.0 control protocol.
+Compared with rc4, rc5 adds optional user preset commands: rename and delete (CAPS bit 26) and "save now" (CAPS bit 27). Existing messages are unchanged. History: [CHANGELOG.md](CHANGELOG.md).
 
 ## Specification
 - [docs/PROTOCOL.md](docs/PROTOCOL.md) — Russian (primary)

@@ -41,7 +41,7 @@ The module is authoritative. The remote is optional; a future YoRadio client can
 
 **UC9 — Firmware updates:** Full IDs, not parameter/slot indices, identify saved content. Missing parameters are skipped; new parameters use current firmware defaults; compatible values are validated/clamped via the DSP contracts. A firmware update must not silently overwrite old user presets.
 
-**UC10 — Independent volume:** Volume/balance retain their separate existing persistence policy; mute is handled by the product’s boot policy. General bypass and live Coordinator effective values are not in user snapshots. Night mode (`out.night_*`) is also kept separately, like volume (rc5 draft, D-193).
+**UC10 — Independent volume:** Volume/balance retain their separate existing persistence policy; mute is handled by the product’s boot policy. General bypass and live Coordinator effective values are not in user snapshots. Night mode (`out.night_*`) is also kept separately, like volume (since rc5, D-193).
 
 ## 3. Captured snapshot contents (preset content format 1)
 
@@ -51,7 +51,7 @@ Use the existing records from §26 (no format version bump):
 - type 3: Coordinator AUTO_CAPABLE checkboxes;
 - type 4: Coordinator global switch.
 
-Do not store UI-side indexes, `layout_fp`, measured effective values, meter history, temporary DSP state, volume/mute/balance, `out.night_*` (rc5 draft) or global bypass in a user preset.
+Do not store UI-side indexes, `layout_fp`, measured effective values, meter history, temporary DSP state, volume/mute/balance, `out.night_*` (since rc5) or global bypass in a user preset.
 
 A snapshot is a single logical read at the DSP control-owner boundary. A state revision guard is optional if the device advertises EXPECTED_REVISION.
 
@@ -73,7 +73,7 @@ A snapshot is a single logical read at the DSP control-owner boundary. A state r
 
 Old clients read existing entries and ignore unknown response TLVs (§31). The module must keep every response ≤520 bytes; status TLVs belong to the initial page and must be complete when advertised. The exact byte layouts and size proofs are in PROTOCOL §26.1.
 
-**rc5 draft (not released):** rename and delete through `0x5F` section 2 (CAPS bit 26), store operations 3 and 4, and `0x44 SAVE_MODE` for writing right away (CAPS bit 27). Rules: PROTOCOL §26.2.
+**Since rc5:** rename and delete through `0x5F` section 2 (CAPS bit 26), store operations 3 and 4, and `0x44 SAVE_MODE` for writing right away (CAPS bit 27). Rules: PROTOCOL §26.2.
 
 **No new message is needed for APPLY:** factory and user preset IDs use the existing `0x56 PRESET_APPLY`. Factory entries are read-only and Delete/overwrite must be rejected.
 

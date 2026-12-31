@@ -1,7 +1,5 @@
 # DFE Protocol — v1.0.0-rc5 Release Candidate
 
-**Draft. Not released.** The tag is created after the presets pass the board check (D-197).
-
 ## Scope
 
 Next release candidate after `v1.0.0-rc4`, presets only. The wire envelope
@@ -37,6 +35,7 @@ Next release candidate after `v1.0.0-rc4`, presets only. The wire envelope
 - Russian-primary spec: `docs/PROTOCOL.md`, section 26.2.
 - English mirror: `docs/PROTOCOL.en.md`.
 - C99 codec: `codec/dfe_proto_v1.c`, `codec/dfe_proto_v1.h`.
+- `codec/VERSION = 1.0.0-rc5`.
 
 ## Explicitly not claimed
 

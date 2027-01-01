@@ -846,6 +846,7 @@ int dfe_preset_store_status_parse(const uint8_t *payload, size_t len,
    UNSUPPORTED to a section or action it does not know, so read this header
    first and only then parse the data (failure: BAD_ARG). */
 #define DFE_MSG_EXTENSION 0x5Fu
+#define DFE_MSG_EXTENSION_DATA 0xCEu /* section, action, format, data */
 #define DFE_EXT_SECTION_CALIBRATION 1u /* reserved, D-182 */
 #define DFE_EXT_SECTION_PRESETS 2u     /* CAPS bit 26 */
 #define DFE_EXT_HEADER_SIZE 2u
@@ -935,6 +936,7 @@ uint32_t dfe_crc32(uint32_t crc, const void *data, size_t len);
 #define DFE_SCOPE_CHANNEL_PAIR 3u
 #define DFE_CAP_SCOPE_PAIR (1u << 25)
 #define DFE_CAP_SPECTRUM_BANDS (1u << 30) /* kind 2, channel 2, 64 points only */
+#define DFE_CAP_EXT_SECTIONS (1u << 31) /* 0x5F section 0 lists the sections */
 
 #define DFE_DIAG_COUNT 14u
 #define DFE_DIAG_SIZE (DFE_DIAG_COUNT * 4u)

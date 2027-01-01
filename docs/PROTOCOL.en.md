@@ -267,6 +267,7 @@ A bit means "this build can do this". The host looks at the bits, not at the ver
 | — | — | 26 | PRESET_MANAGE (since rc5, §26.2; requires bit 24) |
 | — | — | 27 | PRESET_SAVE_NOW (since rc5, §26.2; requires bit 24) |
 | — | — | 30 | SPECTRUM_BANDS (since rc6, §29) |
+| — | — | 31 | EXT_SECTIONS (since rc6, §29.1) |
 
 Base level — bits 0–8, 10, 14, 23.
 
@@ -853,6 +854,41 @@ Wrong `kind`, `channel` or number of points in the request — BAD_ARG. A portio
 - **Level:** i16 values in hundredths of a dBFS. 0 dBFS is a full-scale sine in both channels at once; the same sine in one channel only gives −3 dB. Values above 0 are allowed.
 - **No picture:** an empty response with `total_points = 0`; `first_point`, `point_count`, `data_len` and `rate_hz` are also 0, there is no data, and `capture_id` is the number of the last picture (0 if there was none). `kind`, `channel`, `encoding` and `flags` stay the same. This is not an error: with WANT_ACK the device sends ACK OK. The host does not need to read the state again, and the device does not send the STATE_RESYNC event because of it.
 
+### 29.1. Section list and I2S line (CAPS bit 31, since rc6)
+
+CAPS bit 31 `EXT_SECTIONS`: the device returns the list of its `0x5F` sections (§26.2). This is the last free bit: new sections are announced in the list, not by bits.
+
+**Extension response `0xCE EXTENSION_DATA`:** `u8 section | u8 action | u8 format = 1 | data`, `seq` equal to the request. An error comes as an ACK; success is confirmed by an ACK only when it was requested. New fields are appended at the end, the host skips extra bytes.
+
+**Section 0, list:** request `00 00`, response `00 00 01 | u8 count | count × u8 section`. Example: `00 00 01 02 02 04`, sections 2 and 4.
+
+**Section 4, I2S line.** The host sends these requests only if section 4 is in the list.
+
+| Action | Request | Response `0xCE` |
+|---|---|---|
+| 0, state | `04 00` | at once, 48 bytes, table below |
+| 1, click repair | `04 01 00` off, `04 01 01` on | ACK "accepted", then `04 01 01 \| u8 code \| u8 on`. `code` 0: done, 4: failed (no memory), the state is unchanged |
+| 2, wiring check | `04 02` | ACK "accepted", then `04 02 01 \| u8 BCLK \| u8 LRCK \| u8 DIN` |
+
+Wire: 0 NO, 1 OK, 2 UNSURE. While action 1 or 2 is not finished, the next of them gets BUSY. If the link is lost, no response is sent.
+
+State, offsets from the start of the payload:
+
+| Offset | Type | Field |
+|---:|---|---|
+| 0–2 | u8 × 3 | `04 00 01` |
+| 3 | u8 | flags: bit 0 repair is on, bit 1 it is actually running |
+| 4 | u8 | delay in ms, 0 when not running |
+| 5, 6 | u8 × 2 | BCLK, LRCK from the last window |
+| 7 | u8 | 0 |
+| 8 | u32 | rate in Hz, 0 unknown |
+| 12, 16, 20 | u32 × 3 | clocks: good, bad, skipped |
+| 24 | i32 | last failure in clocks |
+| 28, 32, 36 | u32 × 3 | clicks: found, repaired, late |
+| 40, 44 | u32 × 2 | suspects skipped, steps lost |
+
+Counters run from device start. After a restart the repair is off. Clicks are searched for only while the repair is running: zero when it is off means "not searched". DIN is checked only with sound at the input.
+
 ## 30. Security
 
 > In plain words: over a cable, whoever connected the cable is in control. Control over a network is not described in this version.
@@ -893,6 +929,6 @@ Wrong `kind`, `channel` or number of points in the request — BAD_ARG. A portio
 | `0x5A` / `0x5B` | AUTO / COORDINATOR | `0xD8` / `0xD9` | PRESET_TRANSFER / PRESET_DATA |
 | `0x5C` / `0x5D` | METER_DESC / PRESET_GET | `0xFE` | ACK |
 | `0x5E` | PRESET_SAVE_CURRENT (D-136) | `0x89` code `0x4B` | PRESET_STORE_STATUS (D-136) |
-| `0x5F` | EXTENSION (since rc5, §26.2) | | |
+| `0x5F` | EXTENSION (since rc5, §26.2) | `0xCE` | EXTENSION_DATA (since rc6, §29.1) |
 
-Free: `0xCE`, `0xCF`, `0xDA`–`0xDF`. `0x5E` and EVENT `0x4B` are allocated to the optional D-136 extension in rc3. Do not assign `0xC9`.
+Free: `0xCF`, `0xDA`–`0xDF`. `0x5E` and EVENT `0x4B` are allocated to the optional D-136 extension in rc3. Do not assign `0xC9`.

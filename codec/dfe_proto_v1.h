@@ -934,6 +934,7 @@ uint32_t dfe_crc32(uint32_t crc, const void *data, size_t len);
 
 #define DFE_SCOPE_CHANNEL_PAIR 3u
 #define DFE_CAP_SCOPE_PAIR (1u << 25)
+#define DFE_CAP_SPECTRUM_BANDS (1u << 30) /* kind 2, channel 2, 64 points only */
 
 #define DFE_DIAG_COUNT 14u
 #define DFE_DIAG_SIZE (DFE_DIAG_COUNT * 4u)

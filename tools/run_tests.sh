@@ -33,4 +33,18 @@ elif [ -n "${CI:-}" ]; then
 else
     echo "SKIPPED: rc4 compatibility, no tag v1.0.0-rc4"
 fi
+# The rc5 codec must read and build the spectrum bands as they are.
+if git rev-parse -q --verify "refs/tags/v1.0.0-rc5^{commit}" >/dev/null 2>&1; then
+    mkdir "$out/rc5_codec"
+    for f in dfe_proto.c dfe_proto.h dfe_proto_v1.c dfe_proto_v1.h; do
+        git show "v1.0.0-rc5:codec/$f" > "$out/rc5_codec/$f"
+    done
+    $CC $(echo "$FLAGS" | sed "s|-Icodec|-I$out/rc5_codec|") "$out/rc5_codec/dfe_proto.c" "$out/rc5_codec/dfe_proto_v1.c" \
+        tests/test_rc5_compat.c -o "$out/compat_rc5"
+    "$out/compat_rc5"
+elif [ -n "${CI:-}" ]; then
+    echo "tag v1.0.0-rc5 is missing"; exit 1
+else
+    echo "SKIPPED: rc5 compatibility, no tag v1.0.0-rc5"
+fi
 echo "ALL TESTS PASSED"

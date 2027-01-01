@@ -713,6 +713,32 @@ def presets():
     return out
 
 
+def spectrum_rc6():
+    """Added after rc5: 64 spectrum bands (CAPS bit 30) in the old messages."""
+    out = []
+    add = make_adder(out)
+    fixed = dict(kind=2, channel=2, encoding=2, flags=1, first_point=0)
+
+    def answer(name, seq, capture_id, rate_hz, bands):
+        data = struct.pack("<%dh" % len(bands), *bands)
+        payload = struct.pack("<HBBBBIHHHH", capture_id, 2, 2, 2, 1, rate_hz,
+                              len(bands), 0, len(bands), len(data)) + data
+        fields = dict(fixed, capture_id=capture_id, rate_hz=rate_hz,
+                      total_points=len(bands), point_count=len(bands))
+        if data:
+            fields["data"] = data.hex()
+        add(name, "SCOPE", 0xC7, seq, payload, fields=fields)
+
+    add("get_spectrum_bands", "GET_SCOPE", 0x58, 71, struct.pack("<BBH", 2, 2, 64),
+        fields=dict(kind=2, channel=2, points=64))
+    # Silence at both ends, a slope between them, one band above 0 dBFS.
+    bands = [-14000] + [-2350 - 100 * i for i in range(62)] + [-14000]
+    bands[36] = 125
+    answer("spectrum_bands", 71, 1, 48000, bands)
+    answer("spectrum_bands_empty", 72, 1, 0, [])
+    return out
+
+
 def presets_rc5():
     """Added after rc4: save mode, 0x5F section 2, store operations 3 and 4."""
     out = []
@@ -936,7 +962,7 @@ def render_header(vs):
 
 
 def main():
-    sets = {"handshake": handshake(), "blocks": blocks(), "params": params(), "live": live(), "control": control(), "presets": presets(), "extras": final(), "presets_rc5": presets_rc5()}
+    sets = {"handshake": handshake(), "blocks": blocks(), "params": params(), "live": live(), "control": control(), "presets": presets(), "extras": final(), "presets_rc5": presets_rc5(), "spectrum_rc6": spectrum_rc6()}
     vs = [v for group in sets.values() for v in group]
     assert len({v["name"] for v in vs}) == len(vs)
     assert crc16(b"123456789") == 0x29B1

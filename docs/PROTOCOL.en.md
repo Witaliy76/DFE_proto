@@ -1,6 +1,6 @@
 # DFE Protocol v1.0
 
-**Status:** v1.0.0-rc5 — release candidate for protocol v1.0.
+**Status:** v1.0.0-rc6 draft, not released; the latest release is v1.0.0-rc5. rc6 adds spectrum bands (CAPS bit 30, §29).
 Compared with rc3, synchronized L/R SCOPE pair (`channel = 3`, CAPS bit 25 `SCOPE_PAIR`) is added. Independent of bit 17. Base message formats are unchanged.
 
 This is a translation. The Russian text [PROTOCOL.md](PROTOCOL.md) is the primary one and prevails if they differ.
@@ -198,6 +198,7 @@ When the layout changes, the module sends EVENT `0x48 DSP_LAYOUT_CHANGED`: the h
 ### 4.1. Requests
 
 - No more than one outstanding request of each type and no more than `max_inflight` in total. DESC and STATE may be read in parallel.
+- Exception for `0x58` on devices with CAPS bit 30 (since rc6, §29): one outstanding request per `kind`, within the same total `max_inflight`. The host tells the responses apart by `seq`; their order is not promised.
 - A GET request is answered with its own message. A successful GET with WANT_ACK — the response message and ACK OK. An error — only the corresponding ACK with the error code, without the response message. The host matches an ACK to its request by `seq` (section 15).
 
 ### 4.2. Retries
@@ -265,10 +266,16 @@ A bit means "this build can do this". The host looks at the bits, not at the ver
 | — | — | 25 | SCOPE_PAIR |
 | — | — | 26 | PRESET_MANAGE (since rc5, §26.2; requires bit 24) |
 | — | — | 27 | PRESET_SAVE_NOW (since rc5, §26.2; requires bit 24) |
+| — | — | 30 | SPECTRUM_BANDS (since rc6, §29) |
 
 Base level — bits 0–8, 10, 14, 23.
 
-A device with bit 25 but not bit 17 accepts only SCOPE requests with `kind = 1` and `channel = 3`; for other otherwise-valid SCOPE requests it replies UNSUPPORTED with WANT_ACK, otherwise silence.
+A device without bit 17 accepts only the SCOPE requests allowed by bits 25 and 30; these bits are independent of each other and of bit 17:
+
+- bit 25: `kind = 1` and `channel = 3`;
+- bit 30 (since rc6): exactly `kind = 2`, `channel = 2`, `points = 64`.
+
+For other otherwise-valid SCOPE requests it replies UNSUPPORTED with WANT_ACK, otherwise silence.
 
 ## 7. Block list
 
@@ -826,17 +833,25 @@ Why the "now" mode gets BUSY: the module holds one frozen snapshot. A second one
 Request `0x59` is empty. Response `0xD4`, 14 × u32 in order: uptime_s, rx_frames_ok, crc_errors, length_errors, overlong_errors, escape_errors, tx_dropped, rx_overflows, tx_overflows, audio_overload_count, free_heap_bytes, min_free_heap_bytes, last_process_us, peak_process_us.
 No data — `0xFFFFFFFF`. The request does not reset anything.
 
-## 29. Waveform and spectrum (CAPS 17 and 25)
+## 29. Waveform and spectrum (CAPS 17, 25 and 30)
 
 Request `0x58`: `u8 kind (1 waveform, 2 spectrum) | u8 channel (0 left, 1 right, 2 sum, 3 synchronized L/R pair) | u16 points`.
 For channels 0, 1, 2: `points` from 1 to 1024. For `channel = 3` (`SCOPE_PAIR`, bit 25): only `kind = 1`; response `encoding` is always 1; `points` even from 2 to 1024 (counts i16 samples, not pairs).
 
 Response `0xC7`, in portions: `u16 capture_id | u8 kind | u8 channel | u8 encoding | u8 flags | u32 rate_hz | u16 total_points | u16 first_point | u16 point_count | u16 data_len | data`.
-encoding: 1 — i16 samples; 2 — i16 in hundredths of a dB, points evenly spaced from 0 to rate/2. flags bit 0 — last portion.
+encoding: 1 — i16 samples; 2 — i16 in hundredths of a dB, points evenly spaced from 0 to rate/2 (bit 30 bands use another axis, see below). flags bit 0 — last portion.
 
 For `channel = 3`, data are i16 LE: L₀, R₀, L₁, R₁, … `total_points`, `first_point`, and `point_count` count i16 samples (even for a pair); L and R of one pair are from the same instant. `rate_hz` is the **pair** rate after device decimation, rounded down; `total_points` may be less than requested if the device limit is lower. Sample scale: value / 32768 = full-scale fraction, range −32768…32767.
 
 Wrong `kind`, `channel` or number of points in the request — BAD_ARG. A portion is corrupted if there is less data than `data_len`, `first_point + point_count` is greater than `total_points`, for `channel = 3` if pair rules above are violated, or for encoding 1 and 2 `data_len` is not equal to `2 × point_count`.
+
+**Spectrum bands (CAPS bit 30 `SPECTRUM_BANDS`, since rc6).** The message formats are the same. The request is exactly `kind = 2`, `channel = 2`, `points = 64`, bytes `02 02 40 00`. On a device with bit 30 it always means bands under the rules below, even if bit 17 is declared too.
+
+- **Response:** one portion, `encoding = 2`, `flags = 1`, `total_points = point_count = 64`, `first_point = 0`, `data_len = 128`. `rate_hz` is the rate of the audio the spectrum was calculated from.
+- **Frequencies:** 64 bands from 20 Hz to 20 kHz with an equal logarithmic step. The edges of band `i` (0…63) are `20 × 1000^(i/64)` and `20 × 1000^((i+1)/64)` Hz, the middle is `20 × 1000^((i+0.5)/64)` Hz. The axis does not depend on `rate_hz`.
+- **Channels:** `channel = 2` here means the sum of the **powers** of the left and right channels. The signals themselves are not added, so sound in opposite phase does not disappear.
+- **Level:** i16 values in hundredths of a dBFS. 0 dBFS is a full-scale sine in both channels at once; the same sine in one channel only gives −3 dB. Values above 0 are allowed.
+- **No picture:** an empty response with `total_points = 0`; `first_point`, `point_count`, `data_len` and `rate_hz` are also 0, there is no data, and `capture_id` is the number of the last picture (0 if there was none). `kind`, `channel`, `encoding` and `flags` stay the same. This is not an error: with WANT_ACK the device sends ACK OK. The host does not need to read the state again, and the device does not send the STATE_RESYNC event because of it.
 
 ## 30. Security
 

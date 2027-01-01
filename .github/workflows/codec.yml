@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # the compatibility test needs tag v1.0.0-rc4
+          fetch-depth: 0 # the compatibility test needs tags v1.0.0-rc4 and v1.0.0-rc5
       - name: C99 codec, protocol vectors, D-136 checks
         run: sh tools/run_tests.sh
       - name: The same with address and undefined behaviour sanitizers

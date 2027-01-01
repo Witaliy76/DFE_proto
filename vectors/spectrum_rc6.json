@@ -1,0 +1,66 @@
+{
+ "protocol": "1.0",
+ "vectors": [
+  {
+   "name": "get_spectrum_bands",
+   "message": "GET_SCOPE",
+   "type": 88,
+   "flags": 0,
+   "seq": 71,
+   "payload": "02024000",
+   "frame": "c05800470400020240006771c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "kind": 2,
+    "channel": 2,
+    "points": 64
+   }
+  },
+  {
+   "name": "spectrum_bands",
+   "message": "SCOPE",
+   "type": 199,
+   "flags": 0,
+   "seq": 71,
+   "payload": "01000202020180bb0000400000004000800050c9d2f66ef60af6a6f542f5def47af416f4b2f34ef3eaf286f222f2bef15af1f6f092f02ef0caef66ef02ef9eee3aeed6ed72ed0eedaaec46ece2eb7eeb1aebb6ea52eaeee98ae97d00c2e85ee8fae796e732e7cee66ae606e6a2e53ee5dae476e412e4aee34ae3e6e282e21ee2bae156e1f2e08ee02ae0c6df62dffede50c9",
+   "frame": "c0c70047920001000202020180bb0000400000004000800050c9d2f66ef60af6a6f542f5def47af416f4b2f34ef3eaf286f222f2bef15af1f6f092f02ef0caef66ef02ef9eee3aeed6ed72ed0eedaaec46ece2eb7eeb1aebb6ea52eaeee98ae97d00c2e85ee8fae796e732e7cee66ae606e6a2e53ee5dae476e412e4aee34ae3e6e282e21ee2bae156e1f2e08ee02ae0c6df62dffede50c9c27bc0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "kind": 2,
+    "channel": 2,
+    "encoding": 2,
+    "flags": 1,
+    "first_point": 0,
+    "capture_id": 1,
+    "rate_hz": 48000,
+    "total_points": 64,
+    "point_count": 64,
+    "data": "50c9d2f66ef60af6a6f542f5def47af416f4b2f34ef3eaf286f222f2bef15af1f6f092f02ef0caef66ef02ef9eee3aeed6ed72ed0eedaaec46ece2eb7eeb1aebb6ea52eaeee98ae97d00c2e85ee8fae796e732e7cee66ae606e6a2e53ee5dae476e412e4aee34ae3e6e282e21ee2bae156e1f2e08ee02ae0c6df62dffede50c9"
+   }
+  },
+  {
+   "name": "spectrum_bands_empty",
+   "message": "SCOPE",
+   "type": 199,
+   "flags": 0,
+   "seq": 72,
+   "payload": "010002020201000000000000000000000000",
+   "frame": "c0c7004812000100020202010000000000000000000000001a25c0",
+   "valid": true,
+   "canonical": true,
+   "fields": {
+    "kind": 2,
+    "channel": 2,
+    "encoding": 2,
+    "flags": 1,
+    "first_point": 0,
+    "capture_id": 1,
+    "rate_hz": 0,
+    "total_points": 0,
+    "point_count": 0
+   }
+  }
+ ]
+}

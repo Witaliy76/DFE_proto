@@ -42,14 +42,13 @@ static void add_int(char *out, size_t cap, const char *key, long value)
 
 static void add_hex(char *out, size_t cap, const char *key, const uint8_t *p, size_t len)
 {
-    char hex[80];
-    dfe_str s;
-    for (size_t i = 0; i < len && i < 32u; i++) {
-        snprintf(hex + 2 * i, 3, "%02x", p[i]);
+    size_t n = strlen(out);
+    if (len == 0u || n + strlen(key) + 2u * len + 3u > cap) return;
+    n += (size_t)snprintf(out + n, cap - n, "%s=", key);
+    for (size_t i = 0; i < len; i++) {
+        n += (size_t)snprintf(out + n, cap - n, "%02x", p[i]);
     }
-    s.ptr = hex;
-    s.len = (uint8_t)(2 * len);
-    add_str(out, cap, key, s);
+    snprintf(out + n, cap - n, "\n");
 }
 
 #include "test_live.h"
@@ -101,7 +100,7 @@ static int by_line(const void *a, const void *b)
 /* Sort the "key=value\n" lines bytewise, as the generator does. */
 static void sort_lines(char *text)
 {
-    static char lines[LINES_MAX][128];
+    static char lines[LINES_MAX][320];
     size_t n = 0;
     for (const char *p = text; *p != '\0' && n < LINES_MAX; n++) {
         const char *end = strchr(p, '\n');

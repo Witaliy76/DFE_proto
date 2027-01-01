@@ -4,8 +4,8 @@
 
 Control protocol between a DSP module and its remote or audio source. Used for parameters and meters; audio is not carried.
 
-**Status:** v1.0.0-rc5 — release candidate for the v1.0 control protocol.
-Compared with rc4, rc5 adds optional user preset commands: rename and delete (CAPS bit 26) and "save now" (CAPS bit 27). Existing messages are unchanged. History: [CHANGELOG.md](CHANGELOG.md).
+**Status:** v1.0.0-rc6 — release candidate for the v1.0 control protocol.
+Compared with rc5, rc6 adds optional spectrum bands (CAPS bit 30), the extension section list and the I²S line (CAPS bit 31). Existing messages are unchanged. History: [CHANGELOG.md](CHANGELOG.md).
 
 ## Specification
 - [docs/PROTOCOL.md](docs/PROTOCOL.md) — Russian (primary)
@@ -24,7 +24,7 @@ Copyright (c) 2026 Witaliy76.
 - `vectors/` — golden vectors (JSON), shared by every implementation
 - `tests/`, `tools/` — tests and the vector generator
 
-The C99 codec covers the base protocol and the optional D-136 wire structures. It does not implement SB16's storage engine or guarantee that three full snapshots fit in 16 KiB.
+The C99 codec covers the base protocol and the optional D-136 wire structures. It does not implement SB16's storage engine; preset storage is described in §26 of the specification.
 
 ## Using the codec in another project
 Copy all files of `codec/`, including `VERSION`, from a release tag and do not

@@ -12,6 +12,20 @@ Compared with rc5, rc6 adds optional spectrum bands (CAPS bit 30), the extension
 - [docs/D-136_PRESET_STORAGE.md](docs/D-136_PRESET_STORAGE.md) — SB16 factory + user preset use cases
 - [docs/PROTOCOL.en.md](docs/PROTOCOL.en.md) — English
 
+## What a preset stores
+
+A preset stores the whole sound: which blocks are on, all user settings and the Coordinator choices (§26).
+
+| Not in a preset | Behaviour |
+|---|---|
+| Night mode, all `out.night_*` settings | shared by all presets, kept by the module separately (since rc5) |
+| Volume and balance | kept separately |
+| Mute and Bypass | never written to a preset |
+| I²S click repair (§29.1) | not saved, off after every restart |
+| Service parameters and meter readings | not settings |
+
+A setting missing from a preset returns to its factory value when the preset is applied. A block missing from it is turned off. Unsaved changes last until a restart or a preset change. These rules apply to devices with CAPS bit 24.
+
 ## License
 - Specification text (`docs/`): CC BY 4.0, see [docs/LICENSE](docs/LICENSE).
 - Code and test vectors (everything else): MIT, see [LICENSE](LICENSE).

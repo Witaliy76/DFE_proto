@@ -1,6 +1,7 @@
 # DFE Protocol v1.0
 
-**Status:** v1.0.0-rc6 draft, not released; the latest release is v1.0.0-rc5. rc6 adds spectrum bands (CAPS bit 30, §29).
+**Status:** v1.0.0-rc6 — release candidate for protocol v1.0.
+Compared with rc5, spectrum bands (CAPS bit 30, §29), the extension section list and the I2S line (CAPS bit 31, §29.1) are added.
 Compared with rc3, synchronized L/R SCOPE pair (`channel = 3`, CAPS bit 25 `SCOPE_PAIR`) is added. Independent of bit 17. Base message formats are unchanged.
 
 This is a translation. The Russian text [PROTOCOL.md](PROTOCOL.md) is the primary one and prevails if they differ.

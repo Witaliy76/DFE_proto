@@ -1,11 +1,10 @@
 # DFE Protocol — v1.0.0-rc6 Release Candidate
 
-**Draft, not released.** The tag and the release are made together with SB16
-firmware 0.5.0, after the measurement on the board.
+Released on 2 January 2027 together with SB16 firmware 0.5.0, which implements it.
 
 ## Scope
 
-Next release candidate after `v1.0.0-rc5`, spectrum bands, the extension section list and the I2S line. The wire envelope
+Next release candidate after `v1.0.0-rc5`: spectrum bands, the extension section list and the I2S line. The wire envelope
 (SLIP, CRC16, 520-byte payload) and all existing messages are unchanged.
 
 ## Compatible optional extension
@@ -13,7 +12,6 @@ Next release candidate after `v1.0.0-rc5`, spectrum bands, the extension section
 - `DSP_CAPS.feature_bits` bit 30: `SPECTRUM_BANDS`. Independent of bits 17 and 25.
   Exactly one request: `0x58` with `kind = 2`, `channel = 2`, `points = 64`.
 - The response is the usual `0xC7` with `encoding = 2` in one portion, 146 bytes.
-
 - Bit 31: `EXT_SECTIONS`. `0x5F` section 0 lists the sections; replies use `0xCE EXTENSION_DATA`.
 - Section 4: I2S line state, click repair, wiring check. See section 29.1.
 
